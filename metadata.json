@@ -1,0 +1,8 @@
+{
+  "name": "Remix The knife",
+  "description": "First-person 3D knife-throwing wave survival arena with unlockable blades, skins, characters, abilities, and Knife Storm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

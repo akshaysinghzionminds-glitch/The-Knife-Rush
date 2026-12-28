@@ -1,0 +1,280 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ============ Global Hardened Primitives ============
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+    function normalizeEmailKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+    function isSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'akshaysinghzionminds@gmail.com';
+    }
+    function isBanned() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/bans/$(normalizeEmailKey(request.auth.token.email))) ||
+        exists(/databases/$(database)/documents/bans/$(request.auth.uid))
+      );
+    }
+    function isAllowedUser() {
+      return isVerifiedUser() && (isSuperAdmin() || !isBanned());
+    }
+    function canModerateRooms() {
+      return isSuperAdmin() || (
+        isVerifiedUser() &&
+        !isBanned() &&
+        exists(/databases/$(database)/documents/adminGrants/$(normalizeEmailKey(request.auth.token.email))) &&
+        'permissions' in get(/databases/$(database)/documents/adminGrants/$(normalizeEmailKey(request.auth.token.email))).data &&
+        get(/databases/$(database)/documents/adminGrants/$(normalizeEmailKey(request.auth.token.email))).data.permissions is list &&
+        get(/databases/$(database)/documents/adminGrants/$(normalizeEmailKey(request.auth.token.email))).data.permissions.hasAny(['moderateRooms'])
+      );
+    }
+
+    // ============ Validation Blueprints ============
+    function isValidAdminGrant(data, emailKey) {
+      return data.keys().hasAll(['emailKey', 'email', 'permissions', 'grantedBy', 'grantedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['emailKey', 'email', 'permissions', 'grantedBy', 'grantedAt', 'updatedAt']) &&
+        data.emailKey is string && data.emailKey == emailKey && isValidId(data.emailKey) && data.emailKey.size() >= 3 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.email.lower() != 'akshaysinghzionminds@gmail.com' &&
+        data.permissions is list &&
+        data.permissions.size() <= 10 &&
+        (data.permissions.size() == 0 || data.permissions[0] is string) &&
+        data.permissions.hasOnly([
+          'coins', 'crates', 'skills', 'weapons', 'characters',
+          'levels', 'waves', 'repair', 'unlockAll', 'moderateRooms'
+        ]) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.grantedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBan(data, banKey) {
+      return data.keys().hasAll(['banKey', 'targetType', 'targetValue', 'reason', 'bannedBy', 'bannedAt']) &&
+        data.keys().hasOnly(['banKey', 'targetType', 'targetValue', 'reason', 'bannedBy', 'bannedAt']) &&
+        data.banKey is string && data.banKey == banKey && isValidId(data.banKey) && data.banKey.size() >= 3 &&
+        data.banKey != request.auth.uid &&
+        data.banKey != normalizeEmailKey('akshaysinghzionminds@gmail.com') &&
+        data.targetType in ['email', 'uid'] &&
+        data.targetValue is string && data.targetValue.size() >= 3 && data.targetValue.size() <= 254 &&
+        data.targetValue.lower() != 'akshaysinghzionminds@gmail.com' &&
+        data.targetValue != request.auth.uid &&
+        data.reason is string && data.reason.size() <= 160 &&
+        data.bannedBy is string && data.bannedBy.size() >= 1 && data.bannedBy.size() <= 128 &&
+        data.bannedAt is timestamp;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode', 'name', 'hostUid', 'hostName', 'visibility',
+          'costPaid', 'difficulty', 'waveNumber', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomCode', 'name', 'hostUid', 'hostName', 'visibility',
+          'costPaid', 'difficulty', 'waveNumber', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.roomCode is string && data.roomCode == roomCode && isValidRoomCode(data.roomCode) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 50 &&
+        data.visibility in ['private', 'worldwide'] &&
+        data.costPaid is number &&
+        ((data.visibility == 'private' && data.costPaid >= 10000) ||
+         (data.visibility == 'worldwide' && data.costPaid >= 500000)) &&
+        data.difficulty in ['Normal', 'Hard', 'Impossible'] &&
+        data.waveNumber is number && data.waveNumber >= 1 && data.waveNumber <= 1000000 &&
+        data.status in ['lobby', 'active', 'closed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, roomCode, uid) {
+      return data.keys().hasAll([
+          'uid', 'roomCode', 'displayName', 'status', 'characterName',
+          'knifeLabel', 'x', 'y', 'z', 'yaw', 'health', 'kills', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'roomCode', 'displayName', 'status', 'characterName',
+          'knifeLabel', 'x', 'y', 'z', 'yaw', 'health', 'kills', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.roomCode is string && data.roomCode == roomCode && isValidRoomCode(data.roomCode) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+        data.status in ['pending', 'approved', 'rejected', 'kicked'] &&
+        data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40 &&
+        data.knifeLabel is string && data.knifeLabel.size() >= 1 && data.knifeLabel.size() <= 50 &&
+        data.x is number && data.x >= -150 && data.x <= 150 &&
+        data.y is number && data.y >= -10 && data.y <= 80 &&
+        data.z is number && data.z >= -150 && data.z <= 150 &&
+        data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+        data.health is number && data.health >= 0 && data.health <= 1000 &&
+        data.kills is number && data.kills >= 0 && data.kills <= 10000000 &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ============ /adminGrants/{emailKey} (Non-owner co-admins) ============
+    match /adminGrants/{emailKey} {
+      allow get: if isVerifiedUser() && isValidId(emailKey) && (
+        isSuperAdmin() || normalizeEmailKey(request.auth.token.email) == emailKey
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(emailKey) &&
+        isValidAdminGrant(incoming(), emailKey) &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().grantedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(emailKey) &&
+        isValidAdminGrant(incoming(), emailKey) &&
+        incoming().emailKey == existing().emailKey &&
+        incoming().email == existing().email &&
+        incoming().grantedBy == existing().grantedBy &&
+        incoming().grantedAt == existing().grantedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['permissions', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(emailKey);
+    }
+
+    // ============ /bans/{banKey} (Owner-only banned IDs/emails) ============
+    match /bans/{banKey} {
+      allow get: if isVerifiedUser() && isValidId(banKey) && (
+        isSuperAdmin() ||
+        normalizeEmailKey(request.auth.token.email) == banKey ||
+        request.auth.uid == banKey
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidId(banKey) &&
+        isValidBan(incoming(), banKey) &&
+        incoming().bannedBy == request.auth.uid &&
+        incoming().bannedAt == request.time;
+      allow update: if isSuperAdmin() &&
+        isValidId(banKey) &&
+        isValidBan(incoming(), banKey) &&
+        incoming().banKey == existing().banKey &&
+        incoming().targetType == existing().targetType &&
+        incoming().targetValue == existing().targetValue &&
+        incoming().bannedBy == existing().bannedBy &&
+        incoming().bannedAt == existing().bannedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reason']);
+      allow delete: if isSuperAdmin() && isValidId(banKey);
+    }
+
+    // ============ /rooms/{roomCode} ============
+    match /rooms/{roomCode} {
+      allow get: if isAllowedUser() && isValidRoomCode(roomCode);
+      allow list: if isAllowedUser() && (
+        resource.data.visibility == 'worldwide' ||
+        resource.data.hostUid == request.auth.uid ||
+        canModerateRooms()
+      );
+      allow create: if isAllowedUser() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoom(incoming(), roomCode) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAllowedUser() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoom(incoming(), roomCode) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().visibility == existing().visibility &&
+        incoming().costPaid == existing().costPaid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          canModerateRooms() || (
+            existing().status != 'closed' &&
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'difficulty', 'waveNumber', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAllowedUser() && isValidRoomCode(roomCode) && (
+        existing().hostUid == request.auth.uid || canModerateRooms()
+      );
+
+      // ============ /rooms/{roomCode}/members/{uid} ============
+      match /members/{uid} {
+        allow get: if isAllowedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(uid) &&
+          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+          (
+            request.auth.uid == uid ||
+            resource.data.status == 'approved' ||
+            get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid ||
+            canModerateRooms()
+          );
+        allow list: if isAllowedUser() &&
+          (
+            resource.data.status == 'approved' ||
+            resource.data.uid == request.auth.uid ||
+            get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid ||
+            canModerateRooms()
+          );
+        allow create: if isAllowedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(uid) &&
+          request.auth.uid == uid &&
+          isValidMember(incoming(), roomCode, uid) &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+          (
+            (get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid && incoming().status == 'approved') ||
+            (get(/databases/$(database)/documents/rooms/$(roomCode)).data.visibility == 'private' && incoming().status == 'approved') ||
+            (get(/databases/$(database)/documents/rooms/$(roomCode)).data.visibility == 'worldwide' && incoming().status == 'pending')
+          );
+        allow update: if isAllowedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(uid) &&
+          isValidMember(incoming(), roomCode, uid) &&
+          incoming().uid == existing().uid &&
+          incoming().roomCode == existing().roomCode &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          (
+            canModerateRooms() ||
+            (
+              get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              request.auth.uid == uid &&
+              existing().status == 'approved' &&
+              incoming().status == 'approved' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'characterName', 'knifeLabel', 'x', 'y', 'z', 'yaw', 'health', 'kills', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isAllowedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(uid) &&
+          (
+            request.auth.uid == uid ||
+            get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid ||
+            canModerateRooms()
+          );
+      }
+    }
+  }
+}
