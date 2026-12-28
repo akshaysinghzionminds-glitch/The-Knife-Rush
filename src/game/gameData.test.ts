@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CHEST_DEFS,
+  CUSTOM_CHAR_NAME,
   ENEMY_SKINS,
+  GAME_MODES,
+  GAME_MODE_ORDER,
   KNIFE_TYPES,
   PITY_LIMITS,
   SKINS,
@@ -10,7 +13,10 @@ import {
   defaultPity,
   evaluateAutoRepair,
   formatOneInOdds,
+  getCharacter,
+  getDuplicateKnifeRefund,
   getEffectiveChestOdds,
+  normalizeCustomCharacter,
   normalizePity,
   pickEnemySkin,
   rollChestDrop,
@@ -128,4 +134,43 @@ test('evaluateAutoRepair handles affordable, partial, and full states', () => {
   assert.equal(rich.shouldRepairArmor, true);
   assert.equal(rich.shouldRepairTurrets, true);
   assert.equal(rich.canAffordAll, true);
+});
+
+test('custom character normalizes colors/options and resolves via getCharacter', () => {
+  const custom = normalizeCustomCharacter({
+    skin: '#ff8800',
+    shirt: 'not-a-color',
+    pants: '#112233',
+    accColor: '#aabbcc',
+    face: 'glow_eyes',
+    acc: 'crown',
+    customHead: 'horns',
+    glow: 5,
+  });
+  assert.equal(custom.name, CUSTOM_CHAR_NAME);
+  assert.equal(custom.skin, '#ff8800');
+  assert.equal(custom.shirt, '#0ea5e9');
+  assert.equal(custom.pants, '#112233');
+  assert.equal(custom.face, 'glow_eyes');
+  assert.equal(custom.acc, 'crown');
+  assert.equal(custom.customHead, 'horns');
+  assert.equal(custom.glow, 1);
+
+  const resolved = getCharacter(CUSTOM_CHAR_NAME, custom);
+  assert.equal(resolved.name, CUSTOM_CHAR_NAME);
+  assert.equal(resolved.customHead, 'horns');
+  assert.equal(resolved.acc, 'crown');
+});
+
+test('defines 4 game modes and refunds exactly 70% of crate price on duplicate knives', () => {
+  assert.equal(GAME_MODE_ORDER.length, 4);
+  assert.deepEqual([...GAME_MODE_ORDER], ['wave', 'duel', 'blitz', 'boss']);
+  for (const id of GAME_MODE_ORDER) {
+    assert.ok(GAME_MODES[id].name.length > 0);
+  }
+  assert.equal(getDuplicateKnifeRefund(0), Math.round(CHEST_DEFS[0].price * 0.7)); // 210
+  assert.equal(getDuplicateKnifeRefund(1), Math.round(CHEST_DEFS[1].price * 0.7)); // 630
+  assert.equal(getDuplicateKnifeRefund(2), Math.round(CHEST_DEFS[2].price * 0.7)); // 1540
+  assert.equal(getDuplicateKnifeRefund(3), Math.round(CHEST_DEFS[3].price * 0.7)); // 3850
+  assert.equal(getDuplicateKnifeRefund(4), Math.round(CHEST_DEFS[4].price * 0.7)); // 9800
 });

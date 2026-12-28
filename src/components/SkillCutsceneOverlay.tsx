@@ -48,6 +48,17 @@ export function SkillCutsceneOverlay({ cutscene }: SkillCutsceneOverlayProps) {
         }}
       />
 
+      {/* Impact flash frame on activation */}
+      {p < 0.16 && (
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundColor: cutscene.accent,
+            opacity: (1 - p / 0.16) * 0.42,
+          }}
+        />
+      )}
+
       {/* Cinema letterbox bars */}
       {isMajor && (
         <>

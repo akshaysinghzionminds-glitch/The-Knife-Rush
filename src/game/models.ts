@@ -128,7 +128,7 @@ export class RobloxRig3D {
 
     this.buildFace(d);
     this.buildAccessory(d);
-    this.buildHeadwear(d.name);
+    this.buildUniqueOutfit(d.name, d);
   }
 
   private buildFace(d: CharacterDef): void {
@@ -136,6 +136,11 @@ export class RobloxRig3D {
     const fm = getRigMat(d.faceColor, d.faceColor, glowing ? 1.6 : 0, glowing ? 0.2 : 0.45, 0.1);
     if (d.face === 'visor') {
       this.box(0.95, 0.24, 0.1, 0, 4.68, -0.56, fm, this.root);
+      return;
+    }
+    if (d.face === 'glow_eyes') {
+      this.box(0.22, 0.16, 0.08, -0.22, 4.7, -0.56, fm, this.root);
+      this.box(0.22, 0.16, 0.08, 0.22, 4.7, -0.56, fm, this.root);
       return;
     }
     // Classic Roblox eyes + friendly smile curve
@@ -147,42 +152,411 @@ export class RobloxRig3D {
     this.box(0.08, 0.08, 0.08, 0.19, 4.43, -0.55, fm, this.root);
   }
 
-  private buildHeadwear(name: string): void {
-    if (name === 'Officer' || name === 'Security') {
-      const capMat = getRigMat('#1e3a5f', '#000000', 0, 0.5, 0.25);
-      const badgeMat = getRigMat('#fbbf24', '#000000', 0, 0.28, 0.85);
-      this.box(1.24, 0.34, 1.24, 0, 5.2, 0, capMat, this.root);
-      this.box(1.18, 0.08, 0.55, 0, 5.04, -0.64, capMat, this.root);
-      this.box(0.22, 0.2, 0.08, 0, 5.22, -0.64, badgeMat, this.root);
-    } else if (name === 'Chef') {
-      const white = getRigMat('#f8fafc', '#000000', 0, 0.8, 0.02);
-      this.box(1.12, 0.36, 1.12, 0, 5.2, 0, white, this.root);
-      const puff = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.62 * STUD, 0.5 * STUD, 0.65 * STUD, 12),
-        white
-      );
-      puff.position.set(0, 5.62 * STUD, 0);
-      puff.castShadow = true;
-      this.root.add(puff);
-    } else if (name === 'Courier' || name === 'Jogger' || name === 'Mechanic') {
-      const col = name === 'Courier' ? '#d97706' : name === 'Jogger' ? '#0284c7' : '#334155';
-      const hatMat = getRigMat(col, '#000000', 0, 0.68, 0.08);
-      this.box(1.2, 0.32, 1.2, 0, 5.18, 0, hatMat, this.root);
-      this.box(1.06, 0.08, 0.55, 0, 5.05, -0.62, hatMat, this.root);
-    } else if (name === 'Barista' || name === 'Student' || name === 'Tourist' || name === 'Shopkeeper' || name === 'Commuter' || name === 'Architect') {
-      const hairColors: Record<string, string> = {
-        Barista: '#3b2416',
-        Student: '#1e1b24',
-        Tourist: '#854d0e',
-        Shopkeeper: '#57534e',
-        Commuter: '#292524',
-        Architect: '#44403c',
-      };
-      const hair = getRigMat(hairColors[name] ?? '#292524', '#000000', 0, 0.82, 0.04);
-      // Classic blocky Roblox hair piece
-      this.box(1.22, 0.42, 1.24, 0, 5.18, 0.04, hair, this.root);
-      this.box(1.22, 0.72, 0.34, 0, 4.78, 0.48, hair, this.root);
-      this.box(0.55, 0.24, 0.26, -0.25, 4.98, -0.52, hair, this.root);
+  private hairBlock(color: string, style: 'short' | 'shaggy' | 'bob' | 'spiky' = 'short'): void {
+    const hair = getRigMat(color, '#000000', 0, 0.8, 0.04);
+    this.box(1.22, 0.36, 1.24, 0, 5.18, 0.04, hair, this.root);
+    if (style === 'shaggy') {
+      this.box(1.24, 0.78, 0.38, 0, 4.76, 0.48, hair, this.root);
+      this.box(0.6, 0.26, 0.24, -0.24, 4.96, -0.52, hair, this.root);
+      this.box(0.45, 0.18, 0.22, 0.32, 4.98, -0.5, hair, this.root);
+    } else if (style === 'bob') {
+      this.box(1.26, 0.92, 0.42, 0, 4.66, 0.46, hair, this.root);
+      this.box(0.2, 0.68, 0.8, -0.58, 4.68, 0.12, hair, this.root);
+      this.box(0.2, 0.68, 0.8, 0.58, 4.68, 0.12, hair, this.root);
+    } else if (style === 'spiky') {
+      this.box(1.2, 0.42, 0.38, 0, 4.9, 0.46, hair, this.root);
+      for (const sx of [-0.36, 0, 0.36]) {
+        const spike = new THREE.Mesh(
+          new THREE.ConeGeometry(0.18 * STUD, 0.46 * STUD, 5),
+          hair
+        );
+        spike.position.set(sx * STUD, 5.48 * STUD, -0.04 * STUD);
+        spike.rotation.x = -0.2;
+        spike.castShadow = true;
+        this.root.add(spike);
+      }
+    } else {
+      this.box(1.2, 0.62, 0.32, 0, 4.82, 0.48, hair, this.root);
+      this.box(0.55, 0.2, 0.22, -0.26, 5.0, -0.5, hair, this.root);
+    }
+  }
+
+  private cap(color: string, brimColor?: string, badgeColor?: string): void {
+    const capMat = getRigMat(color, '#000000', 0, 0.58, 0.15);
+    const bMat = brimColor ? getRigMat(brimColor, '#000000', 0, 0.5, 0.2) : capMat;
+    this.box(1.22, 0.34, 1.22, 0, 5.2, 0, capMat, this.root);
+    this.box(1.12, 0.08, 0.56, 0, 5.05, -0.64, bMat, this.root);
+    if (badgeColor) {
+      const bm = getRigMat(badgeColor, '#000000', 0, 0.28, 0.85);
+      this.box(0.24, 0.2, 0.08, 0, 5.22, -0.64, bm, this.root);
+    }
+  }
+
+  private pauldrons(color: string, glowColor = '#000000', glow = 0): void {
+    const pm = getRigMat(color, glowColor, glow, 0.4, 0.45);
+    this.box(1.12, 0.34, 1.12, -1.5, 4.02, 0, pm, this.root);
+    this.box(1.12, 0.34, 1.12, 1.5, 4.02, 0, pm, this.root);
+  }
+
+  private buildUniqueOutfit(name: string, d?: CharacterDef): void {
+    const gold = getRigMat('#fbbf24', '#000000', 0, 0.28, 0.86);
+    const white = getRigMat('#f8fafc', '#000000', 0, 0.72, 0.05);
+    const dark = getRigMat('#18181b', '#000000', 0, 0.55, 0.25);
+
+    switch (name) {
+      // === 22 UNIQUE CITY NPCS ===
+      case 'Barista':
+        this.hairBlock('#3b2416', 'short');
+        this.box(1.24, 0.14, 1.24, 0, 5.0, 0, getRigMat('#15803d', '#000000', 0, 0.7, 0.05), this.root);
+        // Coffee apron + name badge
+        this.box(1.55, 1.35, 0.08, 0, 2.75, -0.53, getRigMat('#14532d', '#000000', 0, 0.78, 0.04), this.root);
+        this.box(0.45, 0.16, 0.08, 0.35, 3.2, -0.55, white, this.root);
+        break;
+      case 'Officer':
+        this.cap('#1e3a5f', '#0f172a', '#fbbf24');
+        this.box(0.22, 0.92, 0.08, 0, 3.3, -0.53, dark, this.root); // tie
+        this.box(0.26, 0.26, 0.08, 0.52, 3.4, -0.54, gold, this.root); // chest badge
+        break;
+      case 'Courier':
+        this.cap('#d97706', '#78350f', '#fef3c7');
+        // Parcel backpack
+        this.box(1.38, 1.25, 0.72, 0, 3.15, 0.86, getRigMat('#b45309', '#000000', 0, 0.82, 0.05), this.root);
+        this.box(0.18, 1.26, 0.74, 0, 3.15, 0.86, getRigMat('#fde68a', '#000000', 0, 0.8, 0.02), this.root);
+        break;
+      case 'Commuter':
+        this.hairBlock('#292524', 'short');
+        this.box(0.2, 1.1, 0.08, 0, 3.22, -0.53, getRigMat('#dc2626', '#000000', 0, 0.65, 0.1), this.root); // red tie
+        this.box(0.32, 0.68, 0.92, 2.08, 2.2, 0, dark, this.root); // briefcase
+        break;
+      case 'Architect': {
+        // Yellow construction hard hat + blueprint tube
+        const hat = getRigMat('#facc15', '#000000', 0, 0.35, 0.2);
+        this.box(1.26, 0.38, 1.28, 0, 5.22, 0, hat, this.root);
+        this.box(1.32, 0.08, 1.48, 0, 5.04, -0.1, hat, this.root);
+        const tube = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18 * STUD, 0.18 * STUD, 1.9 * STUD, 10),
+          getRigMat('#0284c7', '#000000', 0, 0.5, 0.2)
+        );
+        tube.position.set(0, 3.25 * STUD, 0.68 * STUD);
+        tube.rotation.z = 0.65;
+        this.root.add(tube);
+        break;
+      }
+      case 'Chef': {
+        this.box(1.12, 0.36, 1.12, 0, 5.2, 0, white, this.root);
+        const puff = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.64 * STUD, 0.52 * STUD, 0.72 * STUD, 12),
+          white
+        );
+        puff.position.set(0, 5.66 * STUD, 0);
+        puff.castShadow = true;
+        this.root.add(puff);
+        // Double-breasted buttons
+        for (const bx of [-0.28, 0.28]) {
+          for (const by of [2.75, 3.2]) {
+            this.box(0.12, 0.12, 0.08, bx, by, -0.53, dark, this.root);
+          }
+        }
+        break;
+      }
+      case 'Jogger':
+        this.hairBlock('#451a03', 'spiky');
+        this.box(1.26, 0.18, 1.26, 0, 5.0, 0, getRigMat('#38bdf8', '#000000', 0, 0.6, 0.05), this.root); // sweatband
+        this.box(0.32, 1.92, 0.08, 0, 3.05, -0.53, white, this.root); // track stripe
+        break;
+      case 'Shopkeeper':
+        this.hairBlock('#57534e', 'short');
+        this.box(1.75, 1.25, 0.08, 0, 2.7, -0.53, getRigMat('#f5f5f4', '#000000', 0, 0.85, 0.02), this.root);
+        this.box(0.45, 0.35, 0.08, -0.45, 2.75, -0.56, gold, this.root);
+        break;
+      case 'Tourist': {
+        // Tan sun bucket hat + red camera
+        const straw = getRigMat('#eab308', '#000000', 0, 0.85, 0.02);
+        this.box(1.18, 0.36, 1.18, 0, 5.22, 0, straw, this.root);
+        this.box(1.75, 0.08, 1.75, 0, 5.04, 0, straw, this.root);
+        this.box(0.55, 0.4, 0.25, 0, 3.0, -0.62, getRigMat('#ef4444', '#000000', 0, 0.4, 0.3), this.root);
+        this.box(0.22, 0.22, 0.12, 0, 3.0, -0.76, dark, this.root);
+        break;
+      }
+      case 'Mechanic':
+        this.cap('#334155', '#1e293b');
+        // Welding goggles on forehead + tool belt
+        this.box(0.42, 0.22, 0.12, -0.25, 5.14, -0.64, getRigMat('#38bdf8', '#0ea5e9', 0.4, 0.2, 0.7), this.root);
+        this.box(0.42, 0.22, 0.12, 0.25, 5.14, -0.64, getRigMat('#38bdf8', '#0ea5e9', 0.4, 0.2, 0.7), this.root);
+        this.box(2.1, 0.3, 1.12, 0, 2.15, 0, getRigMat('#d97706', '#000000', 0, 0.65, 0.2), this.root);
+        break;
+      case 'Student':
+        this.hairBlock('#1e1b24', 'shaggy');
+        // Bright backpack
+        this.box(1.36, 1.45, 0.56, 0, 3.08, 0.78, getRigMat('#e11d48', '#000000', 0, 0.75, 0.05), this.root);
+        this.box(1.05, 0.55, 0.12, 0, 2.8, 1.08, getRigMat('#fb7185', '#000000', 0, 0.75, 0.05), this.root);
+        break;
+      case 'Security':
+        this.cap('#020617', '#0f172a', '#94a3b8');
+        this.box(1.9, 1.45, 0.18, 0, 3.15, -0.56, getRigMat('#1e293b', '#000000', 0, 0.45, 0.4), this.root); // vest
+        this.box(0.32, 0.28, 0.1, -0.45, 3.4, -0.66, getRigMat('#cbd5e1', '#000000', 0, 0.25, 0.9), this.root); // silver shield
+        this.box(0.14, 0.45, 0.12, -0.66, 4.55, -0.2, dark, this.root); // earpiece mic
+        break;
+      case 'Firefighter': {
+        const red = getRigMat('#b91c1c', '#000000', 0, 0.35, 0.25);
+        const hiVis = getRigMat('#facc15', '#f59e0b', 0.35, 0.45, 0.1);
+        this.box(1.26, 0.44, 1.28, 0, 5.2, 0, red, this.root);
+        this.box(1.38, 0.1, 1.65, 0, 5.02, 0.1, red, this.root);
+        this.box(0.3, 0.28, 0.1, 0, 5.22, -0.66, gold, this.root);
+        this.box(2.06, 0.2, 1.08, 0, 2.7, 0, hiVis, this.root);
+        this.box(2.06, 0.2, 1.08, 0, 3.4, 0, hiVis, this.root);
+        break;
+      }
+      case 'Paramedic': {
+        this.cap('#0d9488', '#0f766e', '#ef4444');
+        // Crisp red cross emblem on chest + medical pack
+        this.box(0.68, 0.2, 0.1, 0, 3.25, -0.53, white, this.root);
+        this.box(0.2, 0.68, 0.1, 0, 3.25, -0.53, white, this.root);
+        this.box(0.56, 0.14, 0.12, 0, 3.25, -0.56, getRigMat('#ef4444', '#dc2626', 0.25, 0.4, 0.1), this.root);
+        this.box(0.14, 0.56, 0.12, 0, 3.25, -0.56, getRigMat('#ef4444', '#dc2626', 0.25, 0.4, 0.1), this.root);
+        this.box(1.25, 1.05, 0.5, 0, 3.1, 0.72, white, this.root);
+        break;
+      }
+      case 'Street DJ': {
+        this.hairBlock('#18181b', 'spiky');
+        const neon = getRigMat('#f472b6', '#ec4899', 1.1, 0.25, 0.4);
+        // Over-ear DJ headphones
+        this.box(1.36, 0.12, 0.2, 0, 5.36, 0, neon, this.root);
+        this.box(0.24, 0.48, 0.48, -0.68, 4.72, 0, neon, this.root);
+        this.box(0.24, 0.48, 0.48, 0.68, 4.72, 0, neon, this.root);
+        this.box(1.25, 0.24, 0.08, 0, 3.15, -0.53, neon, this.root); // chest equalizer
+        break;
+      }
+      case 'Botanist': {
+        const straw = getRigMat('#d9f99d', '#000000', 0, 0.85, 0.02);
+        this.box(1.18, 0.34, 1.18, 0, 5.2, 0, straw, this.root);
+        this.box(1.82, 0.08, 1.82, 0, 5.04, 0, straw, this.root);
+        this.box(1.22, 0.12, 1.22, 0, 5.1, 0, getRigMat('#4d7c0f', '#000000', 0, 0.75, 0.05), this.root);
+        this.box(0.32, 0.32, 0.12, -0.55, 3.3, -0.54, getRigMat('#f472b6', '#000000', 0, 0.6, 0.05), this.root); // flower pin
+        break;
+      }
+      case 'Skater':
+        // Backwards bright orange cap + jacket stripe
+        this.box(1.22, 0.34, 1.22, 0, 5.2, 0, getRigMat('#f97316', '#000000', 0, 0.55, 0.1), this.root);
+        this.box(1.06, 0.08, 0.54, 0, 5.06, 0.62, getRigMat('#1e3a8a', '#000000', 0, 0.55, 0.1), this.root);
+        this.box(0.28, 1.9, 0.08, -0.45, 3.05, -0.53, white, this.root);
+        break;
+      case 'Painter': {
+        // Magenta tilted beret + paint splatter chest
+        const beret = getRigMat('#be185d', '#000000', 0, 0.75, 0.05);
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.76 * STUD, 0.66 * STUD, 0.28 * STUD, 14), beret);
+        disc.position.set(0.1 * STUD, 5.25 * STUD, 0);
+        disc.rotation.z = -0.22;
+        this.root.add(disc);
+        this.box(0.24, 0.24, 0.08, -0.42, 3.3, -0.53, getRigMat('#fde047', '#000000', 0, 0.5, 0.05), this.root);
+        this.box(0.22, 0.22, 0.08, 0.3, 2.75, -0.53, getRigMat('#38bdf8', '#000000', 0, 0.5, 0.05), this.root);
+        break;
+      }
+      case 'Reporter':
+        this.hairBlock('#3b1f14', 'bob');
+        this.box(0.32, 0.44, 0.08, 0.45, 3.25, -0.54, white, this.root); // press pass
+        this.box(0.14, 0.14, 0.14, -0.32, 3.55, -0.56, dark, this.root); // lapel mic
+        break;
+      case 'Scientist':
+        this.hairBlock('#e2e8f0', 'spiky');
+        this.box(1.9, 1.85, 0.08, 0, 2.95, -0.52, white, this.root); // lab coat front
+        this.box(0.14, 0.42, 0.1, 0.48, 3.35, -0.56, getRigMat('#0284c7', '#000000', 0, 0.3, 0.4), this.root); // pocket pen
+        break;
+      case 'Musician': {
+        this.hairBlock('#09090b', 'shaggy');
+        // Acoustic guitar strapped across back
+        const wood = getRigMat('#b45309', '#000000', 0, 0.45, 0.2);
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.62 * STUD, 0.62 * STUD, 0.22 * STUD, 12), wood);
+        body.rotation.x = Math.PI / 2;
+        body.position.set(-0.25 * STUD, 2.85 * STUD, 0.66 * STUD);
+        this.root.add(body);
+        const neck = this.box(0.22, 1.85, 0.14, 0.38, 3.9, 0.66, dark, this.root);
+        neck.rotation.z = -0.42;
+        break;
+      }
+      case 'Pilot':
+        this.cap('#1e3a8a', '#0f172a', '#fde047');
+        this.pauldrons('#facc15', '#fbbf24', 0.25); // gold epaulettes
+        this.box(0.82, 0.2, 0.08, 0, 3.35, -0.54, gold, this.root); // pilot wings pin
+        break;
+
+      // === 8 UNIQUE HERO / CAMEO CHARACTERS ===
+      case 'Rookie':
+        this.hairBlock('#92400e', 'short');
+        this.box(1.35, 0.24, 0.08, 0, 3.52, -0.52, white, this.root); // rookie collar stripe
+        break;
+      case 'Desert Scout':
+        this.box(1.24, 0.44, 1.24, 0, 5.2, 0, getRigMat('#a8a29e', '#000000', 0, 0.85, 0.05), this.root);
+        this.box(1.26, 0.24, 0.22, 0, 4.98, -0.56, getRigMat('#78350f', '#000000', 0, 0.5, 0.3), this.root); // desert goggles
+        this.pauldrons('#78716c');
+        break;
+      case 'Ranger':
+        // Forest hood + quiver
+        this.box(1.3, 1.24, 1.3, 0, 4.92, 0.08, getRigMat('#14532d', '#000000', 0, 0.82, 0.04), this.root);
+        this.pauldrons('#3f6212');
+        this.box(0.42, 1.65, 0.42, 0.45, 3.3, 0.72, getRigMat('#78350f', '#000000', 0, 0.75, 0.1), this.root);
+        break;
+      case 'Sky Pilot':
+        this.box(1.28, 0.96, 1.28, 0, 4.95, 0, getRigMat('#e0f2fe', '#0ea5e9', 0.2, 0.3, 0.5), this.root); // flight helmet
+        this.pauldrons('#0284c7', '#38bdf8', 0.45);
+        break;
+      case 'Frost Warden':
+        this.pauldrons('#7dd3fc', '#38bdf8', 0.85);
+        this.box(0.55, 0.55, 0.14, 0, 3.2, -0.56, getRigMat('#a5f3fc', '#22d3ee', 1.2, 0.15, 0.8), this.root);
+        break;
+      case 'Inferno Monk':
+        this.hairBlock('#ea580c', 'spiky');
+        this.pauldrons('#f97316', '#f97316', 0.9);
+        this.box(0.35, 1.9, 0.1, 0, 3.05, -0.54, gold, this.root);
+        break;
+      case 'Shadow Ninja': {
+        this.box(1.26, 1.2, 1.26, 0, 4.78, 0, getRigMat('#09090b', '#000000', 0, 0.7, 0.1), this.root);
+        this.box(1.3, 0.16, 1.3, 0, 4.98, 0, getRigMat('#dc2626', '#ef4444', 0.65, 0.4, 0.2), this.root); // red headband
+        const katana = this.box(0.18, 2.8, 0.12, 0, 3.45, 0.68, getRigMat('#1f2937', '#ef4444', 0.3, 0.3, 0.8), this.root);
+        katana.rotation.z = -0.55;
+        break;
+      }
+      case 'Storm Duelist':
+        this.hairBlock('#cbd5e1', 'spiky');
+        this.pauldrons('#38bdf8', '#0ea5e9', 0.9);
+        this.box(1.9, 0.24, 0.1, 0, 3.15, -0.54, getRigMat('#38bdf8', '#0ea5e9', 0.9, 0.25, 0.6), this.root);
+        break;
+
+      // === 12 UNIQUE ENEMY SKINS ===
+      case 'Street Raider':
+        this.hairBlock('#18181b', 'spiky');
+        this.box(1.26, 0.22, 1.26, 0, 4.95, 0, getRigMat('#dc2626', '#ef4444', 0.4, 0.5, 0.1), this.root);
+        this.box(0.22, 1.9, 0.1, 0, 3.05, -0.55, dark, this.root);
+        break;
+      case 'Scrapper Punk': {
+        // Tall blazing orange mohawk
+        const mMat = getRigMat('#f97316', '#ea580c', 0.7, 0.4, 0.2);
+        this.box(0.24, 0.68, 1.26, 0, 5.45, 0, mMat, this.root);
+        this.box(1.12, 0.36, 1.12, -1.5, 4.02, 0, getRigMat('#78716c', '#000000', 0, 0.35, 0.8), this.root);
+        break;
+      }
+      case 'Neon Stalker':
+        this.box(1.26, 1.1, 1.26, 0, 4.88, 0, getRigMat('#0f172a', '#06b6d4', 0.3, 0.25, 0.75), this.root);
+        this.box(0.14, 0.45, 1.35, 0, 5.45, 0, getRigMat('#22d3ee', '#06b6d4', 1.4, 0.15, 0.7), this.root);
+        this.pauldrons('#0891b2', '#22d3ee', 0.9);
+        break;
+      case 'Venom Striker':
+        this.box(1.26, 1.15, 1.26, 0, 4.85, 0.04, getRigMat('#14532d', '#84cc16', 0.5, 0.4, 0.25), this.root);
+        this.box(0.35, 0.35, 0.32, 0, 4.42, -0.62, getRigMat('#a3e635', '#84cc16', 1.2, 0.2, 0.4), this.root); // toxic breather
+        this.pauldrons('#365314', '#a3e635', 0.8);
+        break;
+      case 'Frost Runner':
+        this.hairBlock('#38bdf8', 'spiky');
+        this.pauldrons('#bae6fd', '#7dd3fc', 0.85);
+        break;
+      case 'Shadow Assassin': {
+        this.box(1.3, 1.24, 1.3, 0, 4.85, 0.08, getRigMat('#09090b', '#9333ea', 0.25, 0.55, 0.2), this.root);
+        for (const side of [-1, 1]) {
+          const blade = this.box(0.16, 1.85, 0.12, side * 0.35, 3.3, 0.68, getRigMat('#c084fc', '#a855f7', 1.1, 0.2, 0.7), this.root);
+          blade.rotation.z = side * 0.48;
+        }
+        break;
+      }
+      case 'Riot Enforcer':
+        this.box(1.32, 1.05, 1.32, 0, 4.92, 0, getRigMat('#0f172a', '#000000', 0, 0.35, 0.6), this.root);
+        this.pauldrons('#334155', '#facc15', 0.2);
+        this.box(1.85, 1.35, 0.22, 0, 3.1, -0.58, getRigMat('#1e293b', '#000000', 0, 0.35, 0.65), this.root);
+        break;
+      case 'Hazmat Trooper': {
+        this.box(1.28, 1.18, 1.28, 0, 4.85, 0, getRigMat('#eab308', '#a3e635', 0.3, 0.35, 0.2), this.root);
+        for (const tx of [-0.36, 0.36]) {
+          const tank = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.24 * STUD, 0.24 * STUD, 1.3 * STUD, 10),
+            getRigMat('#84cc16', '#84cc16', 0.7, 0.25, 0.5)
+          );
+          tank.position.set(tx * STUD, 3.15 * STUD, 0.72 * STUD);
+          this.root.add(tank);
+        }
+        break;
+      }
+      case 'Crimson Vanguard': {
+        this.box(1.3, 1.08, 1.3, 0, 4.9, 0, getRigMat('#7f1d1d', '#ef4444', 0.45, 0.3, 0.7), this.root);
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16 * STUD, 0.72 * STUD, 6), gold);
+          horn.position.set(side * 0.58 * STUD, 5.45 * STUD, 0);
+          horn.rotation.z = side * -0.45;
+          this.root.add(horn);
+        }
+        this.pauldrons('#b91c1c', '#ef4444', 0.75);
+        break;
+      }
+      case 'Magma Brute':
+        this.pauldrons('#7c2d12', '#f97316', 1.25);
+        this.box(0.75, 0.75, 0.18, 0, 3.15, -0.58, getRigMat('#fde047', '#f97316', 1.5, 0.15, 0.2), this.root);
+        this.hairBlock('#f97316', 'spiky');
+        break;
+      case 'Plague Warden': {
+        this.box(1.28, 1.18, 1.28, 0, 4.86, 0, getRigMat('#052e16', '#84cc16', 0.35, 0.5, 0.3), this.root);
+        // Plague beak mask
+        const beak = new THREE.Mesh(
+          new THREE.ConeGeometry(0.22 * STUD, 0.85 * STUD, 6),
+          getRigMat('#bef264', '#84cc16', 0.9, 0.3, 0.2)
+        );
+        beak.rotation.x = -Math.PI / 2;
+        beak.position.set(0, 4.48 * STUD, -0.85 * STUD);
+        this.root.add(beak);
+        this.pauldrons('#1a2e05', '#a3e635', 1.1);
+        break;
+      }
+      case 'Void Revenant': {
+        this.pauldrons('#4c1d95', '#a855f7', 1.35);
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(
+            new THREE.ConeGeometry(0.18 * STUD, 0.95 * STUD, 6),
+            getRigMat('#c084fc', '#9333ea', 1.3, 0.15, 0.75)
+          );
+          horn.position.set(side * 0.6 * STUD, 5.65 * STUD, 0.04 * STUD);
+          horn.rotation.z = side * -0.35;
+          this.root.add(horn);
+        }
+        this.box(0.62, 0.62, 0.18, 0, 3.18, -0.58, getRigMat('#e879f9', '#a855f7', 1.6, 0.1, 0.6), this.root);
+        break;
+      }
+      case 'Custom Hero': {
+        const headStyle = d?.customHead ?? 'spiky';
+        const accent = d?.accColor ?? '#f59e0b';
+        const shirt = d?.shirt ?? '#0ea5e9';
+        const glowColor = d?.glowColor ?? accent;
+        const glowAmt = d?.glow ?? 0;
+        if (headStyle === 'cap') {
+          this.cap(accent, '#0f172a', '#fde047');
+        } else if (headStyle === 'hood') {
+          this.box(1.32, 1.24, 1.32, 0, 4.9, 0.08, getRigMat(accent, glowColor, glowAmt * 0.4, 0.75, 0.1), this.root);
+        } else if (headStyle === 'horns') {
+          this.hairBlock(accent, 'short');
+          for (const side of [-1, 1]) {
+            const horn = new THREE.Mesh(
+              new THREE.ConeGeometry(0.17 * STUD, 0.85 * STUD, 6),
+              getRigMat(glowColor, glowColor, Math.max(0.35, glowAmt * 1.4), 0.2, 0.65)
+            );
+            horn.position.set(side * 0.56 * STUD, 5.56 * STUD, 0.02 * STUD);
+            horn.rotation.z = side * -0.38;
+            horn.castShadow = true;
+            this.root.add(horn);
+          }
+        } else if (headStyle === 'headphones') {
+          this.hairBlock('#18181b', 'spiky');
+          const cans = getRigMat(accent, glowColor, Math.max(0.5, glowAmt * 1.3), 0.25, 0.5);
+          this.box(1.38, 0.14, 0.22, 0, 5.38, 0, cans, this.root);
+          this.box(0.24, 0.52, 0.52, -0.68, 4.7, 0, cans, this.root);
+          this.box(0.24, 0.52, 0.52, 0.68, 4.7, 0, cans, this.root);
+        } else {
+          this.hairBlock(accent, headStyle);
+        }
+        // Custom chest emblem stripe
+        this.box(1.32, 0.26, 0.1, 0, 3.25, -0.54, getRigMat(accent, glowColor, glowAmt * 0.9, 0.35, 0.4), this.root);
+        if (glowAmt > 0) {
+          this.pauldrons(shirt, glowColor, glowAmt * 1.2);
+        }
+        break;
+      }
+      default:
+        break;
     }
   }
 

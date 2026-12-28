@@ -63,7 +63,7 @@ const CITIZEN_PROFILES: { role: string; look: CharacterDef; lines: string[] }[] 
   {
     role: 'Officer',
     look: { name: 'Officer', rarity: 1, skin: '#c6906a', shirt: '#1e3a5f', pants: '#172554', face: 'visor', faceColor: '#1e293b', acc: 'none', accColor: '#fff', glow: 0, glowColor: '#fff' },
-    lines: ['Central plaza is cleared for training duels.', 'Keep your fights inside the courtyard blocks.', 'Check the golden kiosk if you earned a supply crate.'],
+    lines: ['Central plaza is cleared for training duels.', 'Keep your fights inside the courtyard blocks.', 'Open the Locker (B) if you earned a supply crate.'],
   },
   {
     role: 'Courier',
@@ -1013,11 +1013,11 @@ export class CityEnvironment {
 
     // 6 hanging-out plaza citizens (unique skins #16–#21, zero overlap with walkers #0–#15!)
     const hangouts: [THREE.Vector3, number, number][] = [
-      [new THREE.Vector3(-4.6, 0, -15.6), Math.PI * 0.8, 16], // Botanist by fountain
-      [new THREE.Vector3(4.8, 0, -15.6), -Math.PI * 0.75, 17], // Skater by fountain
-      [new THREE.Vector3(-30.2, 0, 6.2), Math.PI * 0.5, 18], // Painter by west bench
-      [new THREE.Vector3(30.2, 0, -6.2), -Math.PI * 0.5, 19], // Reporter by east bench
-      [new THREE.Vector3(-23.5, 0, -24.5), Math.PI * 0.15, 20], // Scientist near north corner
+      [new THREE.Vector3(-4.6, 0, -15.6), Math.PI * 0.8, 16], // Skater by fountain
+      [new THREE.Vector3(4.8, 0, -15.6), -Math.PI * 0.75, 17], // Painter by fountain
+      [new THREE.Vector3(-30.2, 0, 6.2), Math.PI * 0.5, 18], // Reporter by west bench
+      [new THREE.Vector3(30.2, 0, -6.2), -Math.PI * 0.5, 19], // Scientist by east bench
+      [new THREE.Vector3(-23.5, 0, -24.5), Math.PI * 0.15, 20], // Musician near north corner
       [new THREE.Vector3(23.5, 0, 25.5), Math.PI * 0.85, 21], // Pilot south-east corner
     ];
     for (const [pos, rot, profIdx] of hangouts) {

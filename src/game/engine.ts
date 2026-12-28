@@ -12,10 +12,14 @@ import {
   CHARACTERS,
   CHEST_DEFS,
   CRATE_DROP_CHANCE,
+  CUSTOM_CHAR_NAME,
+  CharacterDef,
   DIFFICULTIES,
   DUPLICATE_REFUND,
   DifficultyConfig,
   DifficultyId,
+  GAME_MODES,
+  GameModeId,
   HEAL_HP_COST,
   InventoryEntry,
   KILLS_PER_STORM,
@@ -56,11 +60,13 @@ import {
   getBulkUpgradeCost,
   getCharacter,
   getDamageUpgradeCost,
+  getDuplicateKnifeRefund,
   getGunUpgradeCost,
   getWaveClearBonus,
   getWaveKillReward,
   knifeName,
   loadSave,
+  normalizeCustomCharacter,
   persistSave,
   pickEnemySkin,
   randomCharacter,
@@ -69,8 +75,9 @@ import {
   rollRarity,
   sameKnife,
 } from './gameData';
-import { createCrateKiosk, createKnifeVisual, createPedestal, RobloxRig3D } from './models';
-import { createProceduralTextures, createSignSprite, TexturePack } from './textures';
+import { DUEL_ROOM_CENTER, DUEL_ROOM_HALF, DuelArenaRoom } from './duelArena';
+import { createKnifeVisual, createPedestal, RobloxRig3D } from './models';
+import { createProceduralTextures, createSignSprite, createStreakSprite, TexturePack } from './textures';
 import type { AdminCommand } from './multiplayer';
 
 export interface HudSnapshot {
@@ -91,6 +98,10 @@ export interface HudSnapshot {
   waveKillReward: number;
   nextWaveIn: number;
   difficulty: DifficultyId | null;
+  gameMode: GameModeId | null;
+  inDuelRoom: boolean;
+  duelStreak: number;
+  duelFriendName: string;
   botsLeft: number;
   enemiesKilled: number;
   enemiesTarget: number;
@@ -152,6 +163,10 @@ export interface HudSnapshot {
     showCutscene: boolean;
     timestamp: number;
   } | null;
+  lastRolledSkill: {
+    rolledId: AbilityId;
+    timestamp: number;
+  } | null;
   save: SaveData;
 }
 
@@ -166,9 +181,11 @@ interface AABB {
 
 interface BotEntity {
   id: number;
+  name: string;
   group: THREE.Group;
   rig: RobloxRig3D;
   health: number;
+  maxHealth: number;
   armor: number;
   armored: boolean;
   speed: number;
@@ -178,6 +195,9 @@ interface BotEntity {
   dead: boolean;
   deathScale: number;
   hitFlash: number;
+  streak: number;
+  streakSprite: THREE.Sprite | null;
+  spawnSlot?: number;
 }
 
 interface KnifeEntity {
@@ -301,6 +321,7 @@ export class KnifeArenaEngine {
   private showcaseRig: RobloxRig3D;
   private city: CityEnvironment | null = null;
   private brArena: BattleRoyaleArena | null = null;
+  private duelArena: DuelArenaRoom | null = null;
   private guns: GunEmplacements | null = null;
   private dustPoints: THREE.Points | null = null;
   private readonly remotePlayers = new Map<
@@ -356,6 +377,11 @@ export class KnifeArenaEngine {
   private nextWaveTimer = 0;
   private shakeTimer = 0;
   private currentDiff: DifficultyId | null = null;
+  private gameMode: GameModeId | null = null;
+  private inDuelRoom = false;
+  private duelFriendName = '';
+  private duelStreak = 0;
+  private duelRespawnQueue: Array<{ timer: number; slot?: number }> = [];
   private diffSettings: DifficultyConfig = DIFFICULTIES.Normal;
   private toSpawn = 0;
   private enemiesKilled = 0;
@@ -371,10 +397,11 @@ export class KnifeArenaEngine {
 
   // UI/HUD state
   private menuOpen = false;
-  private menuTitle = 'Pick a mode to deploy endless waves into the city';
+  private menuTitle = 'Pick one of the 4 modes to jump into battle';
   private lockerOpen = false;
   private lockerInfo = 'Open a crate to unlock knives, skins, abilities, and characters.';
   private lastUnboxedKnife: HudSnapshot['lastUnboxedKnife'] = null;
+  private lastRolledSkill: HudSnapshot['lastRolledSkill'] = null;
   private shopOpen = false;
   private shopMessage = 'Spend coins to upgrade Armor & Damage (Lv.1 → ∞) or repair & heal.';
   private adminOpen = false;
@@ -605,22 +632,6 @@ export class KnifeArenaEngine {
       });
     }
 
-    // Crate Kiosk (-9, 0, -10) — Trainer and wooden spawn boxes removed for open city combat
-    const kioskPos = new THREE.Vector3(-9, 0, -10);
-    this.scene.add(createCrateKiosk(kioskPos));
-    this.colliders.push({
-      minX: kioskPos.x - 1.38,
-      maxX: kioskPos.x + 1.38,
-      minY: 0,
-      maxY: 2.3,
-      minZ: kioskPos.z - 0.78,
-      maxZ: kioskPos.z + 0.78,
-    });
-    const crateSign = createSignSprite('CRATES', '#f59e0b');
-    crateSign.position.set(kioskPos.x, 3.2, kioskPos.z);
-    this.scene.add(crateSign);
-    this.npcs.push({ pos: kioskPos, kind: 'crates', prompt: 'Press E / B to open Crates & Locker' });
-
     // Character Showcase Pedestal (-14, 0, -4) — solid collider
     const pedPos = new THREE.Vector3(-14, 0, -4);
     this.scene.add(createPedestal(pedPos));
@@ -642,6 +653,10 @@ export class KnifeArenaEngine {
     this.brArena = new BattleRoyaleArena();
     this.scene.add(this.brArena.groundCrackGroup);
     this.scene.add(this.brArena.group);
+
+    // Separate Floating Duel Arena Room (isolated at z = -240)
+    this.duelArena = new DuelArenaRoom();
+    this.scene.add(this.duelArena.group);
 
     // 6 Automated Defense Gun Emplacements across the map (infinitely upgradable)
     this.guns = new GunEmplacements(this.save.gunLevel);
@@ -878,7 +893,10 @@ export class KnifeArenaEngine {
       this.city.update(dt * (this.cutscene ? 0.1 : 1), this.battleActive);
     }
     if (this.brArena) {
-      this.brArena.update(dt, this.battleActive);
+      this.brArena.update(dt, this.battleActive && !this.inDuelRoom);
+    }
+    if (this.duelArena) {
+      this.duelArena.update(dt);
     }
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
@@ -960,6 +978,23 @@ export class KnifeArenaEngine {
           if (this.spawnAcc >= this.diffSettings.interval) {
             this.spawnAcc = 0;
             this.spawnBatch();
+          }
+        }
+        // Respawn defeated bots in Duel (9 bots + 1 you) and Blitz FFA modes
+        if (this.inWave && (this.gameMode === 'duel' || this.gameMode === 'blitz') && this.duelRespawnQueue.length > 0) {
+          for (let i = this.duelRespawnQueue.length - 1; i >= 0; i--) {
+            this.duelRespawnQueue[i].timer -= dt;
+            if (this.duelRespawnQueue[i].timer <= 0) {
+              const req = this.duelRespawnQueue.splice(i, 1)[0];
+              if (this.gameMode === 'duel' && this.duelArena) {
+                const spawns = this.duelArena.getSpawnPositions();
+                const slot = req.slot ?? (1 + Math.floor(Math.random() * 9));
+                const sp = spawns[slot % spawns.length];
+                this.spawnBot({ pos: sp.pos, yaw: sp.yaw, slot });
+              } else {
+                this.spawnBot();
+              }
+            }
           }
         }
         this.updateBots(dt);
@@ -1066,6 +1101,32 @@ export class KnifeArenaEngine {
   }
 
   private resolveHorizontalCollisions(pos: THREE.Vector3, radius: number): void {
+    if (this.inDuelRoom) {
+      const cx = DUEL_ROOM_CENTER.x;
+      const cz = DUEL_ROOM_CENTER.z;
+      pos.x = THREE.MathUtils.clamp(pos.x, cx - DUEL_ROOM_HALF + radius, cx + DUEL_ROOM_HALF - radius);
+      pos.z = THREE.MathUtils.clamp(pos.z, cz - DUEL_ROOM_HALF + radius, cz + DUEL_ROOM_HALF - radius);
+      if (this.duelArena) {
+        this.resolveBoxList(pos, radius, this.duelArena.colliders);
+      }
+      if (pos === this.playerPos) {
+        for (const b of this.bots) {
+          if (b.dead) continue;
+          const minDist = radius + 0.48;
+          const dx = pos.x - b.group.position.x;
+          const dz = pos.z - b.group.position.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minDist * minDist && dSq > 0.00001) {
+            const d = Math.sqrt(dSq);
+            const push = minDist - d;
+            pos.x += (dx / d) * push;
+            pos.z += (dz / d) * push;
+          }
+        }
+      }
+      return;
+    }
+
     pos.x = THREE.MathUtils.clamp(pos.x, -ARENA_HALF + radius, ARENA_HALF - radius);
     pos.z = THREE.MathUtils.clamp(pos.z, -ARENA_HALF + radius, ARENA_HALF - radius);
 
@@ -1265,11 +1326,11 @@ export class KnifeArenaEngine {
       }
 
       // Check arena bounds or cover boxes
-      if (
-        Math.abs(_v2.x) >= ARENA_HALF + 0.3 ||
-        Math.abs(_v2.z) >= ARENA_HALF + 0.3 ||
-        this.pointInCollider(_v2)
-      ) {
+      const outOfBounds = this.inDuelRoom
+        ? Math.abs(_v2.x - DUEL_ROOM_CENTER.x) >= DUEL_ROOM_HALF + 0.3 ||
+          Math.abs(_v2.z - DUEL_ROOM_CENTER.z) >= DUEL_ROOM_HALF + 0.3
+        : Math.abs(_v2.x) >= ARENA_HALF + 0.3 || Math.abs(_v2.z) >= ARENA_HALF + 0.3;
+      if (outOfBounds || this.pointInCollider(_v2)) {
         k.stuck = true;
         k.mesh.position.copy(_v2);
         sound.playStick(false);
@@ -1327,6 +1388,16 @@ export class KnifeArenaEngine {
   }
 
   private pointInCollider(p: THREE.Vector3): boolean {
+    if (this.inDuelRoom) {
+      if (this.duelArena) {
+        for (const c of this.duelArena.colliders) {
+          if (p.x >= c.minX && p.x <= c.maxX && p.y >= c.minY && p.y <= c.maxY && p.z >= c.minZ && p.z <= c.maxZ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
     for (const c of this.colliders) {
       if (p.x >= c.minX && p.x <= c.maxX && p.y >= c.minY && p.y <= c.maxY && p.z >= c.minZ && p.z <= c.maxZ) {
         return true;
@@ -1357,60 +1428,101 @@ export class KnifeArenaEngine {
     this.toSpawn -= n;
   }
 
-  private spawnBot(): void {
+  private updateBotStreakBadge(bot: BotEntity): void {
+    if (bot.streakSprite) {
+      bot.group.remove(bot.streakSprite);
+      bot.streakSprite.material.map?.dispose();
+      bot.streakSprite.material.dispose();
+      bot.streakSprite = null;
+    }
+    if (this.gameMode === 'duel' || this.gameMode === 'blitz' || bot.streak > 0) {
+      const sp = createStreakSprite(bot.streak, bot.name);
+      sp.position.set(0, 2.85, 0);
+      bot.group.add(sp);
+      bot.streakSprite = sp;
+    }
+  }
+
+  private spawnBot(opts?: { pos?: THREE.Vector3; yaw?: number; slot?: number }): void {
     let px = 0;
     let pz = 0;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 22 + Math.random() * 14;
-      const candX = THREE.MathUtils.clamp(this.playerPos.x + Math.cos(ang) * dist, -56, 56);
-      const candZ = THREE.MathUtils.clamp(this.playerPos.z + Math.sin(ang) * dist, -56, 56);
-      _v3.set(candX, 0.9, candZ);
-      if (!this.pointInCollider(_v3)) {
+    if (opts?.pos) {
+      px = opts.pos.x;
+      pz = opts.pos.z;
+    } else {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 22 + Math.random() * 14;
+        const candX = THREE.MathUtils.clamp(this.playerPos.x + Math.cos(ang) * dist, -56, 56);
+        const candZ = THREE.MathUtils.clamp(this.playerPos.z + Math.sin(ang) * dist, -56, 56);
+        _v3.set(candX, 0.9, candZ);
+        if (!this.pointInCollider(_v3)) {
+          px = candX;
+          pz = candZ;
+          break;
+        }
         px = candX;
         pz = candZ;
-        break;
       }
-      px = candX;
-      pz = candZ;
     }
     const w = Math.max(1, this.waveNumber);
-    const waveArmorChance = Math.min(0.95, this.diffSettings.armorChance + (w - 1) * 0.06);
+    const isBossMode = this.gameMode === 'boss';
+    const isFfa = this.gameMode === 'duel' || this.gameMode === 'blitz';
+    const waveArmorChance = isBossMode
+      ? 1.0
+      : isFfa
+        ? 0.28
+        : Math.min(0.95, this.diffSettings.armorChance + (w - 1) * 0.06);
     const armored = Math.random() < waveArmorChance;
-    const waveHpScale = 1 + (w - 1) * 0.28;
-    const waveArmorScale = 1 + (w - 1) * 0.3;
-    const waveSpeed = Math.min(8.2, this.diffSettings.speed * (1 + (w - 1) * 0.05));
-    const waveDamage = Math.round(this.diffSettings.damage * (1 + (w - 1) * 0.14));
+    const waveHpScale = isBossMode ? 1.8 + (w - 1) * 0.45 : isFfa ? 1.0 : 1 + (w - 1) * 0.28;
+    const waveArmorScale = isBossMode ? 1.6 + (w - 1) * 0.45 : isFfa ? 0.45 : 1 + (w - 1) * 0.3;
+    const waveSpeed = Math.min(
+      8.2,
+      (isFfa ? 3.9 : this.diffSettings.speed) * (1 + (w - 1) * 0.04)
+    );
+    const waveDamage = Math.round(
+      (isFfa ? 9 : isBossMode ? 14 : this.diffSettings.damage) * (1 + (w - 1) * 0.12)
+    );
 
     const group = new THREE.Group();
     group.position.set(px, 0, pz);
+    if (opts?.yaw !== undefined) group.rotation.y = opts.yaw;
     const rig = new RobloxRig3D(this.textures.contactShadow);
-    // Dedicated distinct enemy skin per tier & wave
-    const enemySkin = pickEnemySkin(w, armored, this.nextBotId);
+    // Dedicated distinct enemy skin per tier & wave (Boss Rush spawns elite/heavy skins)
+    const enemySkin = pickEnemySkin(isBossMode ? Math.max(4, w) : w, armored, this.nextBotId);
     rig.build(enemySkin);
     rig.setArmor(armored);
     group.add(rig.root);
     this.wavesGroup.add(group);
 
-    this.bots.push({
+    const maxHp = Math.round(BOT_MAX_HEALTH * waveHpScale);
+    const bot: BotEntity = {
       id: this.nextBotId++,
+      name: enemySkin.name,
       group,
       rig,
-      health: Math.round(BOT_MAX_HEALTH * waveHpScale),
+      health: maxHp,
+      maxHealth: maxHp,
       armor: armored ? Math.round(BOT_ARMOR_HEALTH * waveArmorScale) : 0,
       armored,
       speed: waveSpeed,
       damage: waveDamage,
-      attackCooldown: Math.max(0.45, this.diffSettings.cooldown * Math.pow(0.96, w - 1)),
-      attackTimer: 0.4,
+      attackCooldown: isFfa ? 1.05 : Math.max(0.45, this.diffSettings.cooldown * Math.pow(0.96, w - 1)),
+      attackTimer: 0.45,
       dead: false,
       deathScale: 1,
       hitFlash: 0,
-    });
+      streak: 0,
+      streakSprite: null,
+      spawnSlot: opts?.slot,
+    };
+    this.updateBotStreakBadge(bot);
+    this.bots.push(bot);
   }
 
   private updateBots(dt: number): void {
     const s = this.worldTime;
+    const isFfa = this.gameMode === 'duel' || this.gameMode === 'blitz';
     for (let i = this.bots.length - 1; i >= 0; i--) {
       const b = this.bots[i];
       if (!b) continue;
@@ -1418,6 +1530,10 @@ export class KnifeArenaEngine {
         b.deathScale = Math.max(0, b.deathScale - dt * 2.5);
         b.group.scale.setScalar(b.deathScale);
         if (b.deathScale <= 0.01) {
+          if (b.streakSprite) {
+            b.streakSprite.material.map?.dispose();
+            b.streakSprite.material.dispose();
+          }
           this.wavesGroup.remove(b.group);
           this.bots.splice(i, 1);
         }
@@ -1429,9 +1545,26 @@ export class KnifeArenaEngine {
       const pdz = this.playerPos.z - b.group.position.z;
       const playerDist = Math.hypot(pdx, pdz);
 
-      // Enemies can also target and destroy nearby Defense Guns
+      // In Duel & Blitz FFA, bots fight EACH OTHER as well as the player!
+      let targetBot: BotEntity | null = null;
+      let targetBotDist = Infinity;
+      if (isFfa) {
+        for (const other of this.bots) {
+          if (!other || other.dead || other.id === b.id) continue;
+          const bd = Math.hypot(
+            other.group.position.x - b.group.position.x,
+            other.group.position.z - b.group.position.z
+          );
+          if (bd < targetBotDist) {
+            targetBotDist = bd;
+            targetBot = other;
+          }
+        }
+      }
+
+      // Enemies can also target and destroy nearby Defense Guns (city modes only)
       let targetTurret: { index: number; pos: THREE.Vector3; dist: number } | null = null;
-      if (this.guns) {
+      if (!this.inDuelRoom && this.guns) {
         const aliveTurrets = this.guns.getAliveTurrets();
         for (const t of aliveTurrets) {
           const td = Math.hypot(t.pos.x - b.group.position.x, t.pos.z - b.group.position.z);
@@ -1443,10 +1576,19 @@ export class KnifeArenaEngine {
         }
       }
 
-      const dx = targetTurret ? targetTurret.pos.x - b.group.position.x : pdx;
-      const dz = targetTurret ? targetTurret.pos.z - b.group.position.z : pdz;
-      const dist = targetTurret ? targetTurret.dist : playerDist;
-      const attackRange = targetTurret ? 2.05 : BOT_ATTACK_RANGE;
+      const chaseBot = Boolean(targetBot && targetBotDist < playerDist * 0.95);
+      const dx = chaseBot && targetBot
+        ? targetBot.group.position.x - b.group.position.x
+        : targetTurret
+          ? targetTurret.pos.x - b.group.position.x
+          : pdx;
+      const dz = chaseBot && targetBot
+        ? targetBot.group.position.z - b.group.position.z
+        : targetTurret
+          ? targetTurret.pos.z - b.group.position.z
+          : pdz;
+      const dist = chaseBot ? targetBotDist : targetTurret ? targetTurret.dist : playerDist;
+      const attackRange = targetTurret && !chaseBot ? 2.05 : BOT_ATTACK_RANGE;
 
       let moveSpeed = 0;
       if (this.isBotBlinded(b.group.position)) {
@@ -1458,14 +1600,15 @@ export class KnifeArenaEngine {
         b.group.position.x += nx * moveSpeed * dt;
         b.group.position.z += nz * moveSpeed * dt;
         this.resolveHorizontalCollisions(b.group.position, 0.42);
-        // Face target (rig face is at -Z)
         b.group.rotation.y = Math.atan2(-nx, -nz);
       } else {
         b.group.rotation.y = Math.atan2(-dx, -dz);
         if (b.attackTimer <= 0) {
           b.attackTimer = b.attackCooldown;
           b.rig.playSwing();
-          if (targetTurret && this.guns) {
+          if (chaseBot && targetBot && !targetBot.dead) {
+            this.damageBot(targetBot, b.damage, b);
+          } else if (targetTurret && !this.inDuelRoom && this.guns) {
             const destroyedNow = this.guns.damageTurret(targetTurret.index, b.damage);
             if (destroyedNow) {
               const repCost = this.guns.getRepairCostFor(targetTurret.index);
@@ -1481,8 +1624,7 @@ export class KnifeArenaEngine {
               }
             }
           } else {
-            this.damagePlayer(b.damage);
-            // If the player was defeated, stopWave() clears this.bots — exit immediately
+            this.damagePlayer(b.damage, b);
             if (!this.inWave || this.bots.length === 0) return;
           }
         }
@@ -1521,10 +1663,10 @@ export class KnifeArenaEngine {
     return false;
   }
 
-  private damageBot(bot: BotEntity, amount: number): void {
+  private damageBot(bot: BotEntity, amount: number, killerBot?: BotEntity): void {
     if (bot.dead) return;
-    // Wave 1 unarmored enemies remain snappy 1-hit KO; Wave 2+ scale HP so Damage upgrades matter
-    if (!bot.armored && this.waveNumber <= 1) {
+    // Wave 1 unarmored enemies in Wave mode remain snappy 1-hit KO when hit by player
+    if (!killerBot && this.gameMode === 'wave' && !bot.armored && this.waveNumber <= 1) {
       this.killBot(bot);
       return;
     }
@@ -1535,23 +1677,47 @@ export class KnifeArenaEngine {
       rem -= absorbed;
       if (bot.armor <= 0) {
         bot.rig.setArmor(false);
-        this.setStatus('Armor shattered!');
+        if (!killerBot) this.setStatus('Armor shattered!');
       }
     }
     if (rem > 0) bot.health -= rem;
-    if (bot.health <= 0) this.killBot(bot);
+    if (bot.health <= 0) this.killBot(bot, killerBot);
   }
 
-  private killBot(bot: BotEntity): void {
+  private killBot(bot: BotEntity, killerBot?: BotEntity): void {
     if (bot.dead) return;
     bot.dead = true;
+    const isFfa = this.gameMode === 'duel' || this.gameMode === 'blitz';
+
+    // Handle Bot-vs-Bot KO inside Duel / Blitz FFA
+    if (killerBot && isFfa) {
+      killerBot.streak += 1;
+      killerBot.health = Math.min(killerBot.maxHealth, killerBot.health + 35);
+      this.updateBotStreakBadge(killerBot);
+      this.duelRespawnQueue.push({ timer: 2.2, slot: bot.spawnSlot });
+      if (killerBot.streak >= 3) {
+        this.showToast(`${killerBot.name} is on a ${killerBot.streak} STREAK!`, '#f87171');
+      }
+      this.emitSnapshot(true);
+      return;
+    }
+
     sound.playKill();
     if (!this.inWave) return;
 
-    const reward = this.currentDiff ? getWaveKillReward(this.currentDiff, this.waveNumber) : 100;
+    const modeMult = this.gameMode ? GAME_MODES[this.gameMode].rewardMult : 1.0;
+    const baseReward = this.currentDiff ? getWaveKillReward(this.currentDiff, this.waveNumber) : 120;
+    const reward = Math.round(baseReward * modeMult);
     this.save.coins += reward;
     this.enemiesKilled += 1;
     this.killProgress += 1;
+
+    // Increment player Duel Streak in all combat modes (prominently in Duel & Blitz)
+    this.duelStreak += 1;
+    if (this.duelStreak > (this.save.bestDuelStreak ?? 0)) {
+      this.save.bestDuelStreak = this.duelStreak;
+    }
+
     if (this.killProgress >= KILLS_PER_STORM) {
       this.killProgress = 0;
       this.stormCharges += 1;
@@ -1560,6 +1726,21 @@ export class KnifeArenaEngine {
 
     if (Math.random() < MEDKIT_DROP_CHANCE) {
       this.spawnMedkitPickup(bot.group.position);
+    }
+
+    if (isFfa) {
+      this.duelRespawnQueue.push({ timer: 2.0, slot: bot.spawnSlot });
+      const streakMsg = this.duelStreak >= 2 ? ` · ${this.duelStreak} DUEL STREAK!` : '';
+      if (Math.random() < CRATE_DROP_CHANCE) {
+        const r = rollRarity();
+        this.save.crates.push(r);
+        this.showToast(`+${reward} coins${streakMsg} · ${RARITY_NAMES[r]} crate!`, RARITY_COLORS[r]);
+      } else {
+        this.showToast(`+${reward} coins${streakMsg}`, this.duelStreak >= 3 ? '#fbbf24' : '#38bdf8');
+      }
+      persistSave(this.save);
+      this.emitSnapshot(true);
+      return;
     }
 
     if (Math.random() < CRATE_DROP_CHANCE) {
@@ -1574,8 +1755,7 @@ export class KnifeArenaEngine {
 
     const aliveCount = this.bots.filter((x) => !x.dead).length;
     if (aliveCount <= 0 && this.toSpawn <= 0 && this.currentDiff) {
-      // Award wave clear bonus and smoothly deploy next stronger endless wave
-      const bonus = getWaveClearBonus(this.currentDiff, this.waveNumber);
+      const bonus = Math.round(getWaveClearBonus(this.currentDiff, this.waveNumber) * modeMult);
       this.save.coins += bonus;
       persistSave(this.save);
       this.inWave = false;
@@ -1586,7 +1766,7 @@ export class KnifeArenaEngine {
     }
   }
 
-  private damagePlayer(amount: number): void {
+  private damagePlayer(amount: number, attackerBot?: BotEntity): void {
     if (this.playerHealth <= 0 || !this.inWave) return;
     let rem = amount;
     // Equipped player armor absorbs damage FIRST
@@ -1616,10 +1796,31 @@ export class KnifeArenaEngine {
     sound.playHurt();
     this.emitSnapshot(true);
     if (this.playerHealth <= 0) {
+      if (this.gameMode === 'duel' || this.gameMode === 'blitz') {
+        if (attackerBot) {
+          attackerBot.streak += 1;
+          this.updateBotStreakBadge(attackerBot);
+        }
+        this.duelStreak = 0;
+        this.playerHealth = PLAYER_MAX_HEALTH;
+        if (this.gameMode === 'duel' && this.duelArena) {
+          const sp = this.duelArena.getSpawnPositions()[0];
+          this.playerPos.copy(sp.pos);
+          this.playerYaw = sp.yaw;
+        } else {
+          this.playerPos.copy(START_POS);
+        }
+        this.playerVel.set(0, 0, 0);
+        this.showToast('Knocked out! Duel streak reset — respawned!', '#f87171');
+        persistSave(this.save);
+        this.emitSnapshot(true);
+        return;
+      }
       const reached = this.waveNumber;
+      this.duelStreak = 0;
       this.stopWave();
       persistSave(this.save);
-      this.openMenu(`Overrun on Wave ${reached}. Upgrade or choose a mode!`);
+      this.openMenu(`Overrun on Wave ${reached}. Upgrade or pick a mode!`);
     }
   }
 
@@ -2249,26 +2450,125 @@ export class KnifeArenaEngine {
 
   // ================= Public Actions for React UI =================
 
+  public startMode(mode: GameModeId, startWaveNum = 1, friendName = ''): void {
+    sound.unlock();
+    this.stopWave();
+    this.resetPlayer();
+    this.gameMode = mode;
+    this.duelFriendName = friendName;
+    this.duelStreak = 0;
+    this.duelRespawnQueue = [];
+    const def = GAME_MODES[mode];
+
+    if (mode === 'duel') {
+      // Teleport player into the dedicated isolated Duel Arena Room (z = -240)
+      this.inDuelRoom = true;
+      this.duelArena?.setActive(true);
+      this.scene.background = new THREE.Color('#0f172a');
+      this.scene.fog = new THREE.FogExp2('#1e293b', 0.0085);
+      this.currentDiff = def.internalDiff;
+      this.diffSettings = DIFFICULTIES[def.internalDiff];
+      this.waveNumber = 1;
+      this.toSpawn = 0;
+      this.enemiesKilled = 0;
+      this.enemiesTarget = 0;
+      this.inWave = true;
+      this.battleActive = true;
+      this.menuOpen = false;
+      this.lockerOpen = false;
+      this.shopOpen = false;
+      this.adminOpen = false;
+      this.abilityCd = 0;
+      this.slideCd = 0;
+
+      const spawns = this.duelArena ? this.duelArena.getSpawnPositions() : [];
+      if (spawns[0]) {
+        this.playerPos.copy(spawns[0].pos);
+        this.playerYaw = spawns[0].yaw;
+      }
+      // Spawn 9 bots + 1 player = 10 free-for-all duelists!
+      for (let i = 1; i <= 9; i++) {
+        const sp = spawns[i];
+        this.spawnBot(sp ? { pos: sp.pos, yaw: sp.yaw, slot: i } : undefined);
+      }
+      this.warningText = friendName
+        ? `1v1 DUEL vs ${friendName.toUpperCase()} — SKY ARENA!\n9 Rival Bots Joined · Everyone fights everyone · Streaks live overhead`
+        : `DUEL ARENA — 9 BOTS + YOU (10-WAY FFA)!\nSeparate floating map · Bots fight bots & you · Streaks live overhead`;
+      this.warningTimer = 5.5;
+      sound.playWarning();
+      this.setStatus(friendName ? `Duel vs ${friendName}` : 'Duel Room: 9 Bots + You');
+      this.emitSnapshot(true);
+      const isCoarse =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+      if (!isCoarse) {
+        try {
+          this.renderer.domElement.requestPointerLock?.();
+        } catch {
+          // Safe fallback
+        }
+      }
+      return;
+    }
+
+    if (mode === 'blitz') {
+      this.inDuelRoom = false;
+      this.duelArena?.setActive(false);
+      this.scene.background = new THREE.Color('#8cb4dc');
+      this.scene.fog = new THREE.FogExp2('#9ebee0', 0.0046);
+      this.currentDiff = def.internalDiff;
+      this.diffSettings = DIFFICULTIES[def.internalDiff];
+      this.waveNumber = 1;
+      this.toSpawn = 0;
+      this.enemiesKilled = 0;
+      this.enemiesTarget = 0;
+      this.inWave = true;
+      this.battleActive = true;
+      this.menuOpen = false;
+      this.lockerOpen = false;
+      this.shopOpen = false;
+      this.adminOpen = false;
+      for (let i = 0; i < 12; i++) this.spawnBot();
+      this.warningText = `FFA BLITZ — 12 RIVALS FIGHTING EVERYONE!\nBuild the highest overhead streak · 1.5× coin rewards`;
+      this.warningTimer = 4.8;
+      sound.playWarning();
+      this.setStatus('FFA Blitz Active!');
+      this.emitSnapshot(true);
+      return;
+    }
+
+    this.deployWave(def.internalDiff, Math.max(1, Math.floor(startWaveNum)), mode);
+  }
+
   public startWave(diff: DifficultyId, startWaveNum = 1): void {
     sound.unlock();
     this.stopWave();
     this.resetPlayer();
-    this.deployWave(diff, Math.max(1, Math.floor(startWaveNum)));
+    const mappedMode: GameModeId = diff === 'Impossible' ? 'boss' : 'wave';
+    this.gameMode = mappedMode;
+    this.deployWave(diff, Math.max(1, Math.floor(startWaveNum)), mappedMode);
   }
 
-  private deployWave(diff: DifficultyId, wave: number): void {
+  private deployWave(diff: DifficultyId, wave: number, modeOverride?: GameModeId): void {
     const firstBattleWave = !this.battleActive;
+    this.inDuelRoom = false;
+    this.duelArena?.setActive(false);
+    this.scene.background = new THREE.Color('#8cb4dc');
+    this.scene.fog = new THREE.FogExp2('#9ebee0', 0.0046);
+    this.gameMode = modeOverride ?? this.gameMode ?? 'wave';
     this.currentDiff = diff;
     this.diffSettings = DIFFICULTIES[diff];
     this.waveNumber = wave;
     this.nextWaveTimer = 0;
-    const baseCount = diff === 'Normal' ? 8 : diff === 'Hard' ? 14 : 20;
-    const count = baseCount + Math.floor((wave - 1) * 3);
+    const isBoss = this.gameMode === 'boss';
+    const baseCount = isBoss ? 6 : 8;
+    const count = baseCount + Math.floor((wave - 1) * (isBoss ? 2 : 3));
     this.toSpawn = count;
     this.enemiesKilled = 0;
     this.enemiesTarget = count;
     this.inWave = true;
-    this.battleActive = true; // stays true between waves so civilians remain hidden & BR map stays risen
+    this.battleActive = true;
     this.cutscene = false;
     this.spawnAcc = 0;
     this.abilityCd = 0;
@@ -2277,22 +2577,26 @@ export class KnifeArenaEngine {
     this.lockerOpen = false;
     this.shopOpen = false;
     this.adminOpen = false;
-    const reward = getWaveKillReward(diff, wave);
-    if (firstBattleWave) {
+    const modeMult = GAME_MODES[this.gameMode].rewardMult;
+    const reward = Math.round(getWaveKillReward(diff, wave) * modeMult);
+    if (isBoss) {
+      this.warningText = `BOSS RUSH — WAVE ${wave} (${count} ARMORED CHAMPIONS)\n2.5× Coin Payouts · +${reward.toLocaleString()} coins/kill`;
+      this.warningTimer = 5.5;
+    } else if (firstBattleWave) {
       this.shakeTimer = 2.1;
       this.warningText =
-        `WARNING: ENEMIES ATTACKING — GROUND BREAKING! STARTING REINFORCEMENT!\n` +
-        `Battle Royale arena rising from underground · All civilians are hiding · +${reward.toLocaleString()} coins/kill`;
-      this.warningTimer = 7.0;
+        `WARNING: INFINITE WAVE ${wave} — GROUND BREAKING!\n` +
+        `Battle Royale arena rising · All civilians hiding · +${reward.toLocaleString()} coins/kill`;
+      this.warningTimer = 6.5;
     } else {
       this.warningText =
-        `WARNING: WAVE ${wave} — ${count} ENEMIES IN BATTLE ROYALE ZONE!\n` +
-        `Civilians remain hidden until you clear the invasion · +${reward.toLocaleString()} coins/kill`;
-      this.warningTimer = 4.8;
+        `WARNING: WAVE ${wave} — ${count} ENEMIES INCOMING!\n` +
+        `Endless scaling · +${reward.toLocaleString()} coins/kill`;
+      this.warningTimer = 4.6;
     }
     this.damageFlash = 0.45;
     sound.playWarning();
-    this.setStatus(firstBattleWave ? 'STARTING REINFORCEMENT!' : `${diff} Wave ${wave} started`);
+    this.setStatus(isBoss ? `Boss Rush Wave ${wave}` : `Wave ${wave} started`);
     this.spawnBatch();
     this.emitSnapshot(true);
     const isCoarse =
@@ -2312,11 +2616,18 @@ export class KnifeArenaEngine {
     this.clearAsuraTimers();
     this.asuraRunning = false;
     this.inWave = false;
-    this.battleActive = false; // civilians come back out & BR map sinks underground ONLY when player is defeated/lobby
+    this.inDuelRoom = false;
+    this.duelFriendName = '';
+    this.duelRespawnQueue = [];
+    this.duelArena?.setActive(false);
+    this.scene.background = new THREE.Color('#8cb4dc');
+    this.scene.fog = new THREE.FogExp2('#9ebee0', 0.0046);
+    this.battleActive = false;
     this.waveNumber = 0;
     this.nextWaveTimer = 0;
     this.shakeTimer = 0;
     this.currentDiff = null;
+    this.gameMode = null;
     this.toSpawn = 0;
     this.enemiesKilled = 0;
     this.enemiesTarget = 0;
@@ -2474,6 +2785,7 @@ export class KnifeArenaEngine {
       y: number;
       z: number;
       yaw: number;
+      kills?: number;
     }>,
     myUid: string | null
   ): void {
@@ -2481,7 +2793,8 @@ export class KnifeArenaEngine {
     for (const m of members) {
       if (m.uid === myUid || m.status !== 'approved') continue;
       seen.add(m.uid);
-      const labelText = `${m.displayName} · ${m.knifeLabel}`;
+      const streak = Math.max(0, Math.floor(Number(m.kills ?? 0)));
+      const labelText = `${m.displayName} · ${streak}`;
       let actor = this.remotePlayers.get(m.uid);
       if (!actor) {
         const group = new THREE.Group();
@@ -2489,9 +2802,9 @@ export class KnifeArenaEngine {
         const rig = new RobloxRig3D(this.textures.contactShadow);
         rig.build(getCharacter(m.characterName));
         group.add(rig.root);
-        const label = createSignSprite(labelText, '#38bdf8');
+        const label = createStreakSprite(streak, m.displayName, '#38bdf8');
         label.position.set(0, 2.9, 0);
-        label.scale.set(3.2, 0.72, 1);
+        label.scale.set(2.8, 0.82, 1);
         group.add(label);
         this.remoteGroup.add(group);
         actor = {
@@ -2511,10 +2824,11 @@ export class KnifeArenaEngine {
         }
         if (actor.labelText !== labelText) {
           actor.group.remove(actor.label);
+          actor.label.material.map?.dispose();
           actor.label.material.dispose();
-          const nextLabel = createSignSprite(labelText, '#38bdf8');
+          const nextLabel = createStreakSprite(streak, m.displayName, '#38bdf8');
           nextLabel.position.set(0, 2.9, 0);
-          nextLabel.scale.set(3.2, 0.72, 1);
+          nextLabel.scale.set(2.8, 0.82, 1);
           actor.group.add(nextLabel);
           actor.label = nextLabel;
           actor.labelText = labelText;
@@ -2706,12 +3020,20 @@ export class KnifeArenaEngine {
     this.save.abilityUses[rolled] = SKILL_MAX_USES;
     this.save.equippedAbility = rolled;
     sound.playCrateOpen(ABILITIES[rolled].rarity);
+    this.lastRolledSkill = { rolledId: rolled, timestamp: Date.now() };
     const msg = `Rolled skill: ${ABILITIES[rolled].name} (${RARITY_NAMES[ABILITIES[rolled].rarity]}) — ${SKILL_MAX_USES}/${SKILL_MAX_USES} uses ready!`;
     this.lockerInfo = msg;
     this.adminMessage = msg;
     this.showToast(msg, RARITY_COLORS[ABILITIES[rolled].rarity]);
     persistSave(this.save);
     this.emitSnapshot(true);
+  }
+
+  public clearSkillRollCutscene(): void {
+    if (this.lastRolledSkill) {
+      this.lastRolledSkill = null;
+      this.emitSnapshot(true);
+    }
   }
 
   // ================= Admin Access Actions =================
@@ -2819,7 +3141,7 @@ export class KnifeArenaEngine {
   public adminGiveCharacter(name: string): void {
     if (!this.requireAdminCommand('characters')) return;
     sound.unlock();
-    const ch = getCharacter(name);
+    const ch = getCharacter(name, this.save.customCharacter);
     if (!this.save.ownedCharacters.includes(ch.name)) {
       this.save.ownedCharacters.push(ch.name);
     }
@@ -3040,9 +3362,15 @@ export class KnifeArenaEngine {
       }
     }
 
-    if (!fresh) {
+    if (alreadyOwned) {
+      const refund = getDuplicateKnifeRefund(crateTier);
+      this.save.coins += refund;
+      const msg = `Duplicate knife refund (70% of ${chest.name}): +${refund.toLocaleString()} coins`;
+      lines.push(msg);
+      extraLines.push(msg);
+    } else if (!fresh) {
       this.save.coins += DUPLICATE_REFUND;
-      const msg = `Duplicate knife bonus: +${DUPLICATE_REFUND} coins`;
+      const msg = `Duplicate bonus: +${DUPLICATE_REFUND} coins`;
       lines.push(msg);
       extraLines.push(msg);
     }
@@ -3136,6 +3464,22 @@ export class KnifeArenaEngine {
     this.emitSnapshot(true);
   }
 
+  public saveCustomCharacter(custom: CharacterDef): void {
+    sound.unlock();
+    const normalized = normalizeCustomCharacter(custom);
+    this.save.customCharacter = normalized;
+    if (!this.save.ownedCharacters.includes(CUSTOM_CHAR_NAME)) {
+      this.save.ownedCharacters.unshift(CUSTOM_CHAR_NAME);
+    }
+    this.save.equippedCharacter = CUSTOM_CHAR_NAME;
+    this.refreshShowcase();
+    sound.playCrateOpen(4);
+    this.setStatus('Custom character skin saved & equipped!');
+    this.lockerInfo = 'Custom character skin saved & equipped on your plaza pedestal!';
+    persistSave(this.save);
+    this.emitSnapshot(true);
+  }
+
   public equipKnife(index: number): void {
     const entry = this.save.inventory[index];
     if (!entry) return;
@@ -3151,7 +3495,7 @@ export class KnifeArenaEngine {
   }
 
   private refreshShowcase(): void {
-    this.showcaseRig.build(getCharacter(this.save.equippedCharacter));
+    this.showcaseRig.build(getCharacter(this.save.equippedCharacter, this.save.customCharacter));
   }
 
   private refreshViewmodel(): void {
@@ -3205,9 +3549,13 @@ export class KnifeArenaEngine {
       inWave: this.inWave,
       battleActive: this.battleActive,
       waveNumber: this.waveNumber,
-      waveKillReward: this.currentDiff ? getWaveKillReward(this.currentDiff, Math.max(1, this.waveNumber)) : 100,
+      waveKillReward: this.currentDiff ? Math.round(getWaveKillReward(this.currentDiff, Math.max(1, this.waveNumber)) * (this.gameMode ? GAME_MODES[this.gameMode].rewardMult : 1)) : 100,
       nextWaveIn: this.nextWaveTimer,
       difficulty: this.currentDiff,
+      gameMode: this.gameMode,
+      inDuelRoom: this.inDuelRoom,
+      duelStreak: this.duelStreak,
+      duelFriendName: this.duelFriendName,
       botsLeft: aliveBots + this.toSpawn,
       enemiesKilled: this.enemiesKilled,
       enemiesTarget: this.enemiesTarget,
@@ -3262,6 +3610,7 @@ export class KnifeArenaEngine {
           }
         : null,
       lastUnboxedKnife: this.lastUnboxedKnife,
+      lastRolledSkill: this.lastRolledSkill,
       save: {
         ...this.save,
         crates: [...this.save.crates],
@@ -3270,6 +3619,7 @@ export class KnifeArenaEngine {
         ownedAbilities: [...this.save.ownedAbilities],
         abilityUses: { ...this.save.abilityUses },
         ownedCharacters: [...this.save.ownedCharacters],
+        customCharacter: this.save.customCharacter ? { ...this.save.customCharacter } : undefined,
         pity: { ...this.save.pity },
       },
     });

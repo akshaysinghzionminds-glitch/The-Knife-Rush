@@ -15,7 +15,13 @@ import {
 import { HudSnapshot, KnifeArenaEngine } from '../game/engine';
 import {
   ABILITIES,
+  AccessoryKind,
   CHEST_DEFS,
+  CUSTOM_CHAR_NAME,
+  CUSTOM_HEAD_OPTIONS,
+  CharacterDef,
+  CustomHeadKind,
+  FaceKind,
   KNIFE_TYPES,
   PITY_LIMITS,
   RARITY_COLORS,
@@ -23,6 +29,7 @@ import {
   SKILL_MAX_USES,
   SKILL_ROLL_COST,
   SKINS,
+  defaultCustomCharacter,
   formatOneInOdds,
   getCharacter,
   getEffectiveChestOdds,
@@ -32,10 +39,12 @@ import {
 } from '../game/gameData';
 import { ChestArt } from './ChestArt';
 import { KnifePreview3D } from './KnifePreview3D';
+import { CharacterPreview3D } from './CharacterPreview3D';
 
 interface LockerModalProps {
   hud: HudSnapshot;
   engine: KnifeArenaEngine | null;
+  initialTab?: LockerTab;
 }
 
 type LockerTab = 'chests' | 'skins' | 'loadout';
@@ -69,12 +78,36 @@ function fxBadgeLabel(fx: string): { label: string; color: string } | null {
   }
 }
 
-export function LockerModal({ hud, engine }: LockerModalProps) {
-  const [tab, setTab] = useState<LockerTab>('chests');
+export function LockerModal({ hud, engine, initialTab }: LockerModalProps) {
+  const [tab, setTab] = useState<LockerTab>(initialTab ?? 'chests');
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [previewType, setPreviewType] = useState<number>(2); // Default showcase: sculpted Karambit
   const [previewSkin, setPreviewSkin] = useState<number>(47); // Default showcase: Rainbow Fade
   const [rarityFilter, setRarityFilter] = useState<number | 'all'>('all');
   const [lastSeenTimestamp, setLastSeenTimestamp] = useState<number>(0);
+  const [customDraft, setCustomDraft] = useState<CharacterDef>(
+    () => hud.save.customCharacter ?? defaultCustomCharacter()
+  );
+
+  // Sync draft when saved custom character updates
+  useEffect(() => {
+    if (hud.save.customCharacter) {
+      setCustomDraft(hud.save.customCharacter);
+    }
+  }, [
+    hud.save.customCharacter?.skin,
+    hud.save.customCharacter?.shirt,
+    hud.save.customCharacter?.pants,
+    hud.save.customCharacter?.accColor,
+    hud.save.customCharacter?.face,
+    hud.save.customCharacter?.faceColor,
+    hud.save.customCharacter?.acc,
+    hud.save.customCharacter?.glow,
+    hud.save.customCharacter?.glowColor,
+    hud.save.customCharacter?.customHead,
+  ]);
 
   // Auto-preview newly unboxed knife
   useEffect(() => {
@@ -693,31 +726,246 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
               </div>
             </div>
 
-            {/* Characters */}
+            {/* Characters + My Custom Skin */}
             <div className="flex flex-col min-h-0">
-              <h3 className="text-sm font-semibold text-slate-200 mb-2">Characters</h3>
-              <div className="locker-scroll overflow-y-auto flex flex-col gap-1.5 pr-1 max-h-[55vh]">
-                {hud.save.ownedCharacters.map((name) => {
-                  const ch = getCharacter(name);
-                  const active = hud.save.equippedCharacter === name;
-                  return (
+              <h3 className="text-sm font-semibold text-slate-200 mb-2">My Custom Skin & Heroes</h3>
+              <div className="locker-scroll overflow-y-auto flex flex-col gap-2 pr-1 max-h-[55vh]">
+                {/* Custom Character Skin Creator */}
+                <div
+                  className="rounded-xl border border-amber-400/35 bg-slate-900/95 p-3 flex flex-col gap-2.5"
+                  data-testid="custom-skin-creator"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-amber-300 tracking-wide uppercase">
+                        Create Your Character
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Shows live on the plaza pedestal
+                      </div>
+                    </div>
                     <button
-                      key={name}
                       type="button"
-                      onClick={() => engine?.equipCharacter(name)}
-                      className={`px-3 py-2 rounded-lg text-left text-sm transition-colors cursor-pointer border ${
-                        active
-                          ? 'bg-amber-500/20 border-amber-400 text-white'
-                          : 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                      onClick={() =>
+                        setCustomDraft((prev) => ({ ...prev, glow: prev.glow > 0 ? 0 : 0.45 }))
+                      }
+                      className={`px-2 py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                        customDraft.glow > 0
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : 'bg-slate-800 border-white/10 text-slate-400 hover:text-white'
                       }`}
                     >
-                      <div className="font-medium leading-tight">{ch.name}</div>
-                      <div className="text-xs" style={{ color: RARITY_COLORS[ch.rarity] }}>
-                        {RARITY_NAMES[ch.rarity]}
-                      </div>
+                      {customDraft.glow > 0 ? 'Glow ON' : 'Glow OFF'}
                     </button>
-                  );
-                })}
+                  </div>
+
+                  {/* Live 3D Rotating Character Preview */}
+                  <CharacterPreview3D character={{ ...customDraft, name: CUSTOM_CHAR_NAME }} height={138} />
+
+                  {/* Color Swatch Pickers */}
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { key: 'skin', label: 'Skin' },
+                        { key: 'shirt', label: 'Shirt' },
+                        { key: 'pants', label: 'Pants' },
+                        { key: 'accColor', label: 'Accent' },
+                      ] as const
+                    ).map(({ key, label }) => (
+                      <label
+                        key={key}
+                        className="flex flex-col items-center gap-1 rounded-lg bg-slate-950/70 border border-white/10 px-1.5 py-1.5 cursor-pointer hover:border-amber-400/40"
+                      >
+                        <input
+                          type="color"
+                          value={customDraft[key]}
+                          aria-label={`Custom ${label} color`}
+                          onChange={(e) =>
+                            setCustomDraft((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                              ...(key === 'accColor' ? { glowColor: e.target.value, faceColor: prev.face === 'eyes' ? '#111111' : e.target.value } : {}),
+                            }))
+                          }
+                          className="w-7 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                        />
+                        <span className="text-[10px] text-slate-300 font-medium">{label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Headgear / Hair */}
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                      Headgear & Hair
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {CUSTOM_HEAD_OPTIONS.map((opt) => {
+                        const active = (customDraft.customHead ?? 'spiky') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`custom-head-${opt.id}`}
+                            onClick={() =>
+                              setCustomDraft((prev) => ({
+                                ...prev,
+                                customHead: opt.id as CustomHeadKind,
+                              }))
+                            }
+                            className={`px-1.5 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                : 'bg-slate-950/70 border-white/10 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Face & Accessory */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                        Face
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { id: 'eyes', label: 'Eyes' },
+                            { id: 'visor', label: 'Visor' },
+                            { id: 'glow_eyes', label: 'Glow' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = customDraft.face === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-testid={`custom-face-${opt.id}`}
+                              onClick={() =>
+                                setCustomDraft((prev) => ({
+                                  ...prev,
+                                  face: opt.id as FaceKind,
+                                  faceColor: opt.id === 'eyes' ? '#111111' : prev.glowColor,
+                                }))
+                              }
+                              className={`px-2 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-sky-500 text-slate-950 border-sky-400'
+                                  : 'bg-slate-950/70 border-white/10 text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+                        Accessory
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { id: 'none', label: 'None' },
+                            { id: 'scarf', label: 'Scarf' },
+                            { id: 'cape', label: 'Cape' },
+                            { id: 'crown', label: 'Crown' },
+                            { id: 'halo', label: 'Halo' },
+                            { id: 'arms', label: 'Arms' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = customDraft.acc === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-testid={`custom-acc-${opt.id}`}
+                              onClick={() =>
+                                setCustomDraft((prev) => ({
+                                  ...prev,
+                                  acc: opt.id as AccessoryKind,
+                                }))
+                              }
+                              className={`px-1.5 py-1 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-purple-500 text-white border-purple-400'
+                                  : 'bg-slate-950/70 border-white/10 text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mini Live Silhouette Swatch + Save */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <div
+                      className="flex flex-col items-center justify-center w-10 h-10 rounded-lg border border-white/15 bg-slate-950/90 shrink-0"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className="w-4 h-3 rounded-t-sm"
+                        style={{ backgroundColor: customDraft.skin }}
+                      />
+                      <div
+                        className="w-5 h-3.5 rounded-[2px]"
+                        style={{
+                          backgroundColor: customDraft.shirt,
+                          boxShadow:
+                            customDraft.glow > 0 ? `0 0 6px ${customDraft.glowColor}` : undefined,
+                        }}
+                      />
+                      <div
+                        className="w-4 h-2 rounded-b-[2px]"
+                        style={{ backgroundColor: customDraft.pants }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="save-custom-skin-btn"
+                      onClick={() => engine?.saveCustomCharacter({ ...customDraft, name: CUSTOM_CHAR_NAME })}
+                      className="flex-1 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      Save &amp; Equip My Skin
+                    </button>
+                  </div>
+                </div>
+
+                {/* Owned Heroes List */}
+                <div className="flex flex-col gap-1.5">
+                  {hud.save.ownedCharacters.map((name) => {
+                    const ch = getCharacter(name, hud.save.customCharacter);
+                    const active = hud.save.equippedCharacter === name;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => engine?.equipCharacter(name)}
+                        className={`px-3 py-2 rounded-lg text-left text-sm transition-colors cursor-pointer border ${
+                          active
+                            ? 'bg-amber-500/20 border-amber-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="font-medium leading-tight">{ch.name}</div>
+                        <div className="text-xs" style={{ color: RARITY_COLORS[ch.rarity] }}>
+                          {name === CUSTOM_CHAR_NAME
+                            ? `Custom · ${customDraft.customHead ?? 'spiky'}`
+                            : RARITY_NAMES[ch.rarity]}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

@@ -7,13 +7,14 @@ import {
   Lock,
   LogIn,
   RefreshCw,
+  Swords,
   UserCheck,
   UserX,
   Users,
   X,
 } from 'lucide-react';
 import { PRIVATE_ROOM_COST, WORLDWIDE_ROOM_COST } from '../firebase';
-import type { DifficultyId } from '../game/gameData';
+import { GAME_MODES, GAME_MODE_ORDER, type DifficultyId, type GameModeId } from '../game/gameData';
 import type { MemberStatus, RoomDoc, RoomMemberDoc } from '../game/multiplayer';
 
 interface RoomsModalProps {
@@ -37,6 +38,7 @@ interface RoomsModalProps {
   isAdmin: boolean;
   isOwner: boolean;
   onBanUser: (uid: string, label: string) => void;
+  onProposeDuel?: (targetUid: string, targetName: string) => void;
 }
 
 export function RoomsModal({
@@ -60,9 +62,11 @@ export function RoomsModal({
   isAdmin,
   isOwner,
   onBanUser,
+  onProposeDuel,
 }: RoomsModalProps) {
   const [roomName, setRoomName] = useState('');
-  const [difficulty, setDifficulty] = useState<DifficultyId>('Normal');
+  const [modeId, setModeId] = useState<GameModeId>('wave');
+  const difficulty: DifficultyId = GAME_MODES[modeId].internalDiff;
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -270,7 +274,18 @@ export function RoomsModal({
                       </div>
                     </div>
                     {m.uid !== user.uid && (
-                      <div className="flex gap-1.5 shrink-0">
+                      <div className="flex flex-wrap gap-1.5 shrink-0">
+                        {onProposeDuel && (
+                          <button
+                            type="button"
+                            onClick={() => onProposeDuel(m.uid, m.displayName)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer"
+                            title={`Propose a Duel to ${m.displayName}`}
+                          >
+                            <Swords className="w-3 h-3" />
+                            <span>Duel</span>
+                          </button>
+                        )}
                         {canModerate && m.uid !== activeRoom.hostUid && (
                           <button
                             type="button"
@@ -311,13 +326,13 @@ export function RoomsModal({
                 className="px-3 py-2 rounded-lg bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
               />
               <select
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value as DifficultyId)}
+                value={modeId}
+                onChange={(e) => setModeId(e.target.value as GameModeId)}
                 className="px-3 py-2 rounded-lg bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
               >
-                {(['Normal', 'Hard', 'Impossible'] as DifficultyId[]).map((d) => (
-                  <option key={d} value={d}>
-                    Mode: {d}
+                {GAME_MODE_ORDER.map((id) => (
+                  <option key={id} value={id}>
+                    Mode: {GAME_MODES[id].name} ({GAME_MODES[id].badge})
                   </option>
                 ))}
               </select>

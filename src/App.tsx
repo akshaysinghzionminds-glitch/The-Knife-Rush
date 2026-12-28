@@ -21,6 +21,9 @@ import {
   UserPlus,
   Ban,
   Gamepad2,
+  Swords,
+  Shirt,
+  Flame,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
@@ -34,6 +37,7 @@ import {
 import { RoomsModal } from './components/RoomsModal';
 import { LockerModal } from './components/LockerModal';
 import { SkillCutsceneOverlay } from './components/SkillCutsceneOverlay';
+import { SkillRollCutsceneOverlay } from './components/SkillRollCutsceneOverlay';
 import { ChestCutsceneOverlay } from './components/ChestCutsceneOverlay';
 import { MobileControls } from './components/MobileControls';
 import { detectMobileDevice } from './game/mobileInput';
@@ -70,6 +74,9 @@ import {
   CHARACTERS,
   DIFFICULTIES,
   DifficultyId,
+  GAME_MODES,
+  GAME_MODE_ORDER,
+  GameModeId,
   HEAL_HP_COST,
   KNIFE_TYPES,
   MAX_MEDKITS,
@@ -105,6 +112,8 @@ export default function App() {
   const [adminLevelInput, setAdminLevelInput] = useState('20000');
   const [adminWaveInput, setAdminWaveInput] = useState('20000');
   const [adminWaveDiff, setAdminWaveDiff] = useState<DifficultyId>('Normal');
+  const [lockerInitialTab, setLockerInitialTab] = useState<'chests' | 'skins' | 'loadout' | undefined>(undefined);
+  const [pendingDuelInvite, setPendingDuelInvite] = useState<{ fromUid: string; fromName: string } | null>(null);
   const [adminKnifeType, setAdminKnifeType] = useState(0);
   const [adminKnifeSkin, setAdminKnifeSkin] = useState(12); // Poison Dagger default preview
   const [adminCharName, setAdminCharName] = useState(CHARACTERS[0]?.name ?? 'Rookie');
@@ -202,6 +211,36 @@ export default function App() {
       unsubAuth();
     };
   }, []);
+
+  // Listen for friend duel proposals across open sessions/tabs
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel('blade_arena_duels');
+      ch.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as {
+          type?: string;
+          fromUid?: string;
+          fromName?: string;
+          toUid?: string;
+        } | null;
+        if (!msg || msg.type !== 'duel_challenge') return;
+        const myUid = authUser?.uid ?? 'local';
+        if (msg.fromUid && msg.fromUid === myUid) return;
+        if (msg.toUid && msg.toUid !== myUid && msg.toUid !== 'all') return;
+        setPendingDuelInvite({
+          fromUid: msg.fromUid ?? 'friend',
+          fromName: msg.fromName ?? 'Friend',
+        });
+      };
+    } catch {
+      // Safe fallback
+    }
+    return () => {
+      ch?.close();
+    };
+  }, [authUser?.uid]);
 
   // Inform game engine when Rooms modal or ban overlay is open so pointer lock & movement pause cleanly
   useEffect(() => {
@@ -585,17 +624,50 @@ export default function App() {
         <div className="fixed top-2 left-2 sm:top-4 sm:left-4 z-20 pointer-events-none flex flex-col gap-0.5 sm:gap-1 max-w-[54vw] sm:max-w-none text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
           {hud.inWave ? (
             <>
-              <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight">
-                Wave <span className="font-mono-num text-amber-300">{hud.waveNumber}</span>
-                <span className="mx-1.5 sm:mx-2 text-white/40">·</span>
-                <span className="font-mono-num text-amber-300">{hud.enemiesKilled}</span>/
-                <span className="font-mono-num">{hud.enemiesTarget}</span>
-                <span className="ml-1.5 sm:ml-2.5 text-xs sm:text-sm font-semibold text-red-300 font-mono-num">
-                  Left: {hud.botsLeft}
+              {hud.gameMode === 'duel' ? (
+                <>
+                  <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight flex items-center gap-1.5 text-sky-300">
+                    <Swords className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <span>
+                      Duel Room{hud.duelFriendName ? ` · vs ${hud.duelFriendName}` : ' · 10 FFA'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] sm:text-xs font-medium text-sky-200 font-mono-num truncate">
+                    {hud.botsLeft} rival bots + you · +{hud.waveKillReward.toLocaleString()} coins/KO
+                  </div>
+                </>
+              ) : hud.gameMode === 'blitz' ? (
+                <>
+                  <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight text-fuchsia-300">
+                    FFA Blitz · <span className="font-mono-num text-white">{hud.enemiesKilled}</span> KOs
+                  </div>
+                  <div className="text-[10px] sm:text-xs font-medium text-fuchsia-200 font-mono-num truncate">
+                    {hud.botsLeft} rivals fighting everyone · 1.5× coins
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight">
+                    {hud.gameMode === 'boss' ? 'Boss Rush ' : 'Wave '}
+                    <span className="font-mono-num text-amber-300">{hud.waveNumber}</span>
+                    <span className="mx-1.5 sm:mx-2 text-white/40">·</span>
+                    <span className="font-mono-num text-amber-300">{hud.enemiesKilled}</span>/
+                    <span className="font-mono-num">{hud.enemiesTarget}</span>
+                    <span className="ml-1.5 sm:ml-2.5 text-xs sm:text-sm font-semibold text-red-300 font-mono-num">
+                      Left: {hud.botsLeft}
+                    </span>
+                  </div>
+                  <div className="text-[10px] sm:text-xs font-medium text-amber-200 font-mono-num truncate">
+                    {hud.gameMode ? GAME_MODES[hud.gameMode].name : 'Wave'} · +{hud.waveKillReward.toLocaleString()} coins/kill
+                  </div>
+                </>
+              )}
+              <div className="inline-flex items-center gap-1.5 text-[11px] sm:text-sm font-bold text-amber-300 font-mono-num">
+                <Flame className="w-3.5 h-3.5 text-orange-400" />
+                <span>Streak: {hud.duelStreak}</span>
+                <span className="text-white/50 text-[10px] sm:text-xs font-normal">
+                  (Best: {hud.save.bestDuelStreak ?? 0})
                 </span>
-              </div>
-              <div className="text-[10px] sm:text-xs font-medium text-amber-200 font-mono-num truncate">
-                {hud.difficulty} · +{hud.waveKillReward.toLocaleString()} coins/kill
               </div>
             </>
           ) : hud.nextWaveIn > 0 ? (
@@ -667,7 +739,10 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => engineRef.current?.openLocker()}
+            onClick={() => {
+              setLockerInitialTab('chests');
+              engineRef.current?.openLocker();
+            }}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Open Crates & Locker"
           >
@@ -745,7 +820,20 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => engineRef.current?.openMenu('Choose a mode — enemies will enter the city')}
+            data-testid="open-custom-skin-btn"
+            onClick={() => {
+              setLockerInitialTab('loadout');
+              engineRef.current?.openLocker();
+            }}
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-purple-600/85 hover:bg-purple-500 border border-purple-300/60 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Create Your Custom Character Skin"
+          >
+            <Shirt className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="hidden lg:inline">My Skin</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.openMenu('Choose one of the 4 game modes')}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-amber-500/90 hover:bg-amber-400 border border-amber-300 text-slate-950 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Choose Mode (P)"
           >
@@ -947,23 +1035,48 @@ export default function App() {
             </div>
             <p className="text-sm text-slate-300 mb-5">{hud.menuTitle}</p>
 
-            <div className="flex flex-col gap-2.5 mb-5">
-              {(['Normal', 'Hard', 'Impossible'] as DifficultyId[]).map((diff) => {
-                const cfg = DIFFICULTIES[diff];
+            <div className="flex flex-col gap-2.5 mb-5" data-testid="modes-grid">
+              {GAME_MODE_ORDER.map((modeId: GameModeId) => {
+                const m = GAME_MODES[modeId];
                 return (
                   <button
-                    key={diff}
+                    key={modeId}
                     type="button"
-                    onClick={() => engineRef.current?.startWave(diff)}
-                    className="flex items-center justify-between px-4 py-3 rounded-lg bg-slate-900 hover:bg-amber-500 hover:text-slate-950 border border-white/10 hover:border-amber-400 text-left transition-colors cursor-pointer group"
+                    data-testid={`mode-btn-${modeId}`}
+                    onClick={() => engineRef.current?.startMode(modeId)}
+                    className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border text-left transition-all cursor-pointer group"
+                    style={{ borderColor: `${m.accent}66` }}
                   >
-                    <div>
-                      <div className="font-display text-lg font-bold leading-tight">{diff}</div>
-                      <div className="text-xs text-slate-400 group-hover:text-slate-900 font-mono-num">
-                        Wave 1 starts with {cfg.bots} bots · endless scaling
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="font-display text-lg font-bold leading-tight"
+                          style={{ color: m.accent }}
+                        >
+                          {m.name}
+                        </span>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold font-mono-num border"
+                          style={{
+                            color: m.accent,
+                            borderColor: `${m.accent}55`,
+                            backgroundColor: `${m.accent}18`,
+                          }}
+                        >
+                          {m.badge}
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-slate-200 mt-0.5">
+                        {m.tagline}
+                      </div>
+                      <div className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                        {m.detail}
                       </div>
                     </div>
-                    <Play className="w-4 h-4 shrink-0" />
+                    <Play
+                      className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+                      style={{ color: m.accent }}
+                    />
                   </button>
                 );
               })}
@@ -976,11 +1089,25 @@ export default function App() {
                 className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-sky-600/90 hover:bg-sky-500 text-sm font-semibold text-white transition-colors cursor-pointer"
               >
                 <Shield className="w-4 h-4" />
-                <span>Upgrades [U]</span>
+                <span>Upgrades</span>
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.openLocker()}
+                onClick={() => {
+                  setLockerInitialTab('loadout');
+                  engineRef.current?.openLocker();
+                }}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-purple-600/90 hover:bg-purple-500 text-sm font-semibold text-white transition-colors cursor-pointer"
+              >
+                <Shirt className="w-4 h-4" />
+                <span>My Skin</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLockerInitialTab('chests');
+                  engineRef.current?.openLocker();
+                }}
                 className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-amber-300 transition-colors cursor-pointer"
               >
                 <Package className="w-4 h-4" />
@@ -988,7 +1115,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.closeMenu()}
+                onClick={() => {
+                  engineRef.current?.stopWave();
+                  engineRef.current?.closeMenu();
+                }}
                 className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/15 text-sm font-medium text-slate-200 transition-colors cursor-pointer"
               >
                 Lobby
@@ -998,13 +1128,58 @@ export default function App() {
         </div>
       )}
 
+      {/* Incoming Friend Duel Proposal Banner */}
+      {pendingDuelInvite && (
+        <div
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-slate-950/96 border-2 border-sky-400 px-5 py-3 shadow-2xl flex flex-wrap items-center gap-3 text-white"
+          data-testid="duel-invite-banner"
+        >
+          <Swords className="w-5 h-5 text-sky-400 shrink-0" />
+          <div className="text-sm font-semibold">
+            <span className="text-sky-300">{pendingDuelInvite.fromName}</span> proposed a Duel in the Sky Arena!
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const friend = pendingDuelInvite.fromName;
+                setPendingDuelInvite(null);
+                setRoomsOpen(false);
+                engineRef.current?.startMode('duel', 1, friend);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer"
+            >
+              Accept Duel
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingDuelInvite(null)}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Crates & Locker Modal */}
       {hud && hud.lockerOpen && (
-        <LockerModal hud={hud} engine={engineRef.current} />
+        <LockerModal
+          hud={hud}
+          engine={engineRef.current}
+          initialTab={lockerInitialTab}
+        />
       )}
 
       {/* Dynamic Skill Activation Cutscene Overlay */}
       <SkillCutsceneOverlay cutscene={hud?.skillCutscene ?? null} />
+
+      {/* Special Ability Roll Cutscene Overlay */}
+      <SkillRollCutsceneOverlay
+        roll={hud?.lastRolledSkill ?? null}
+        onClose={() => engineRef.current?.clearSkillRollCutscene()}
+        onPreviewSkill={(id) => engineRef.current?.previewSkillCutscene(id)}
+      />
 
       {/* Chest Unboxing Cutscene Overlay with 1-in-X Odds */}
       {hud?.lastUnboxedKnife?.showCutscene && (
@@ -1647,11 +1822,9 @@ export default function App() {
                           onChange={(e) => setAdminWaveDiff(e.target.value as DifficultyId)}
                           className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-xs text-white focus:outline-none focus:border-amber-400"
                         >
-                          {(['Normal', 'Hard', 'Impossible'] as DifficultyId[]).map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
+                          <option value="Normal">Wave</option>
+                          <option value="Hard">Duel / Blitz</option>
+                          <option value="Impossible">Boss Rush</option>
                         </select>
                         <input
                           type="number"
@@ -1965,6 +2138,25 @@ export default function App() {
           isAdmin={canModRoomsNow}
           isOwner={Boolean(hud.isSuperAdmin)}
           onBanUser={handleQuickBanFromRoom}
+          onProposeDuel={(targetUid, targetName) => {
+            setRoomsMessage(`Duel proposal sent to ${targetName}! Entering Sky Duel Arena...`);
+            setPendingDuelInvite(null);
+            try {
+              const ch = new BroadcastChannel('blade_arena_duels');
+              ch.postMessage({
+                type: 'duel_challenge',
+                fromUid: authUser?.uid ?? 'local',
+                fromName: authUser?.displayName ?? authUser?.email ?? 'Friend',
+                toUid: targetUid,
+                toName: targetName,
+              });
+              ch.close();
+            } catch {
+              // Ignore BroadcastChannel errors
+            }
+            setRoomsOpen(false);
+            engineRef.current?.startMode('duel', 1, targetName);
+          }}
         />
       )}
     </div>

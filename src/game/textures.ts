@@ -297,3 +297,54 @@ export function createSignSprite(text: string, accent = '#f59e0b'): THREE.Sprite
   sprite.renderOrder = 10;
   return sprite;
 }
+
+export function createStreakSprite(streak: number, name = '', accentOverride?: string): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 384;
+  c.height = 112;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 384, 112);
+
+  const tierColor =
+    accentOverride ??
+    (streak >= 5
+      ? '#ef4444'
+      : streak >= 3
+        ? '#f59e0b'
+        : streak >= 1
+          ? '#38bdf8'
+          : '#64748b');
+
+  if (name) {
+    ctx.font = '700 26px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.fillText(name.slice(0, 18), 194, 24);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(name.slice(0, 18), 192, 22);
+  }
+
+  const label = streak >= 1 ? `STREAK: ${streak}` : 'STREAK: 0';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  ctx.strokeStyle = tierColor;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(56, 44, 272, 54, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '800 32px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = streak >= 3 ? '#fef08a' : '#f8fafc';
+  ctx.fillText(streak >= 3 ? `★ ${label} ★` : label, 192, 72);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.35, 0.68, 1);
+  sprite.renderOrder = 11;
+  return sprite;
+}

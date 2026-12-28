@@ -1,4 +1,62 @@
 export type DifficultyId = 'Normal' | 'Hard' | 'Impossible';
+export type GameModeId = 'wave' | 'duel' | 'blitz' | 'boss';
+
+export interface GameModeDef {
+  id: GameModeId;
+  name: string;
+  tagline: string;
+  detail: string;
+  accent: string;
+  badge: string;
+  internalDiff: DifficultyId;
+  rewardMult: number;
+}
+
+export const GAME_MODE_ORDER: readonly GameModeId[] = ['wave', 'duel', 'blitz', 'boss'];
+
+export const GAME_MODES: Record<GameModeId, GameModeDef> = {
+  wave: {
+    id: 'wave',
+    name: 'Wave',
+    tagline: 'Infinite scaling invasion',
+    detail: 'Endless city waves · BR arena rises · turrets & crates',
+    accent: '#f59e0b',
+    badge: '∞ WAVES',
+    internalDiff: 'Normal',
+    rewardMult: 1.0,
+  },
+  duel: {
+    id: 'duel',
+    name: 'Duel',
+    tagline: 'Separate Duel Room · 9 Bots + You',
+    detail: 'Floating sky arena · everyone fights everyone · overhead streaks',
+    accent: '#38bdf8',
+    badge: '10 FFA / 1v1',
+    internalDiff: 'Hard',
+    rewardMult: 1.35,
+  },
+  blitz: {
+    id: 'blitz',
+    name: 'Blitz',
+    tagline: 'Fast-paced chaos brawl',
+    detail: '12 agile rivals fighting each other · instant respawn streaks',
+    accent: '#e879f9',
+    badge: 'FAST FFA',
+    internalDiff: 'Hard',
+    rewardMult: 1.5,
+  },
+  boss: {
+    id: 'boss',
+    name: 'Boss Rush',
+    tagline: 'Armored champion squads',
+    detail: 'Heavy & elite bosses only · massive coin payouts',
+    accent: '#ef4444',
+    badge: '2.5× COINS',
+    internalDiff: 'Impossible',
+    rewardMult: 2.5,
+  },
+};
+
 export type AbilityId =
   | 'dash'
   | 'blink'
@@ -12,6 +70,15 @@ export type AbilityId =
   | 'cosmic';
 export type FaceKind = 'eyes' | 'visor' | 'glow_eyes';
 export type AccessoryKind = 'none' | 'scarf' | 'cape' | 'crown' | 'halo' | 'arms';
+export type CustomHeadKind =
+  | 'spiky'
+  | 'short'
+  | 'shaggy'
+  | 'bob'
+  | 'cap'
+  | 'hood'
+  | 'horns'
+  | 'headphones';
 
 export type KnifePattern =
   | 'solid'
@@ -143,6 +210,7 @@ export interface CharacterDef {
   accColor: string;
   glow: number;
   glowColor: string;
+  customHead?: CustomHeadKind;
 }
 
 export interface InventoryEntry {
@@ -160,11 +228,13 @@ export interface SaveData {
   abilityUses: Partial<Record<AbilityId, number>>;
   ownedCharacters: string[];
   equippedCharacter: string;
+  customCharacter?: CharacterDef;
   armorLevel: number;
   armorHp: number;
   damageLevel: number;
   gunLevel: number;
   medkits: number;
+  bestDuelStreak: number;
   pity: PityState;
 }
 
@@ -266,6 +336,14 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     materialTag: 'Obsidian Core',
   },
 ] as const;
+
+/**
+ * Refunds 70% of the price of the crate the player rolled the duplicate knife from.
+ */
+export function getDuplicateKnifeRefund(chestRarity: number): number {
+  const chest = CHEST_DEFS[Math.max(0, Math.min(CHEST_DEFS.length - 1, chestRarity))] ?? CHEST_DEFS[0];
+  return Math.round(chest.price * 0.7);
+}
 
 export function defaultPity(): PityState {
   return { epic: 0, legendary: 0, mythic: 0, totalOpens: 0 };
@@ -803,14 +881,74 @@ export const CHARACTERS: CharacterDef[] = [
   }),
 ];
 
+export const CUSTOM_CHAR_NAME = 'Custom Hero';
+
+export const CUSTOM_HEAD_OPTIONS: readonly { id: CustomHeadKind; label: string }[] = [
+  { id: 'spiky', label: 'Spiky' },
+  { id: 'short', label: 'Short' },
+  { id: 'shaggy', label: 'Shaggy' },
+  { id: 'bob', label: 'Bob' },
+  { id: 'cap', label: 'Cap' },
+  { id: 'hood', label: 'Hood' },
+  { id: 'horns', label: 'Horns' },
+  { id: 'headphones', label: 'DJ Cans' },
+];
+
+export function defaultCustomCharacter(): CharacterDef {
+  return {
+    name: CUSTOM_CHAR_NAME,
+    rarity: 4,
+    skin: '#ffd933',
+    shirt: '#0ea5e9',
+    pants: '#1e293b',
+    face: 'visor',
+    faceColor: '#38bdf8',
+    acc: 'cape',
+    accColor: '#f59e0b',
+    glow: 0.45,
+    glowColor: '#38bdf8',
+    customHead: 'spiky',
+  };
+}
+
+export function normalizeCustomCharacter(raw: unknown): CharacterDef {
+  const base = defaultCustomCharacter();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Partial<CharacterDef>;
+  const validFaces: FaceKind[] = ['eyes', 'visor', 'glow_eyes'];
+  const validAccs: AccessoryKind[] = ['none', 'scarf', 'cape', 'crown', 'halo', 'arms'];
+  const validHeads: CustomHeadKind[] = CUSTOM_HEAD_OPTIONS.map((o) => o.id);
+  const hex = (v: unknown, fallback: string) =>
+    typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
+  return {
+    name: CUSTOM_CHAR_NAME,
+    rarity: 4,
+    skin: hex(r.skin, base.skin),
+    shirt: hex(r.shirt, base.shirt),
+    pants: hex(r.pants, base.pants),
+    face: validFaces.includes(r.face as FaceKind) ? (r.face as FaceKind) : base.face,
+    faceColor: hex(r.faceColor, base.faceColor),
+    acc: validAccs.includes(r.acc as AccessoryKind) ? (r.acc as AccessoryKind) : base.acc,
+    accColor: hex(r.accColor, base.accColor),
+    glow: typeof r.glow === 'number' && Number.isFinite(r.glow) ? Math.max(0, Math.min(1, r.glow)) : base.glow,
+    glowColor: hex(r.glowColor, base.glowColor),
+    customHead: validHeads.includes(r.customHead as CustomHeadKind)
+      ? (r.customHead as CustomHeadKind)
+      : base.customHead,
+  };
+}
+
 export const TRAINER_LINES = [
   'Keep your wrist loose. Release on the throw, not before.',
   'Armored bots take a lot more hits. Aim for the body after the armor breaks.',
   'Eight knockouts charge a Knife Storm. Press F when they surround you.',
-  'Crates have new knives, abilities, and characters. Check the kiosk.',
+  'Open the Locker (B) for crates, knives, skills, and your custom hero skin.',
 ] as const;
 
-export function getCharacter(name: string): CharacterDef {
+export function getCharacter(name: string, customChar?: CharacterDef): CharacterDef {
+  if (name === CUSTOM_CHAR_NAME) {
+    return customChar ? { ...customChar, name: CUSTOM_CHAR_NAME } : defaultCustomCharacter();
+  }
   return CHARACTERS.find((c) => c.name === name) ?? CHARACTERS[0];
 }
 
@@ -874,11 +1012,13 @@ export function defaultSave(): SaveData {
     abilityUses: { dash: SKILL_MAX_USES },
     ownedCharacters: ['Rookie'],
     equippedCharacter: 'Rookie',
+    customCharacter: defaultCustomCharacter(),
     armorLevel: 0,
     armorHp: 0,
     damageLevel: 1,
     gunLevel: 1,
     medkits: 1,
+    bestDuelStreak: 0,
     pity: defaultPity(),
   };
 }
@@ -962,11 +1102,13 @@ export function loadSave(): SaveData {
       abilityUses,
       ownedCharacters,
       equippedCharacter,
+      customCharacter: normalizeCustomCharacter(d.customCharacter),
       armorLevel,
       armorHp,
       damageLevel,
       gunLevel,
       medkits,
+      bestDuelStreak: Math.max(0, Math.floor(Number(d.bestDuelStreak) || 0)),
       pity: normalizePity(d.pity),
     };
   } catch {
