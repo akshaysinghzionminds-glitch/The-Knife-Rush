@@ -21,6 +21,10 @@ import {
   KILLS_PER_STORM,
   KNIFE_TYPES,
   MAX_COINS,
+  MAX_MEDKITS,
+  MEDKIT_COST,
+  MEDKIT_DROP_CHANCE,
+  MEDKIT_HEAL_AMOUNT,
   PLAYER_DASH_SPEED,
   PLAYER_DASH_TIME,
   PLAYER_EYE_HEIGHT,
@@ -44,6 +48,8 @@ import {
   TRAINER_LINES,
   abilityForRarity,
   applyPlayerDamageUpgrade,
+  computeChestPullOdds,
+  evaluateAutoRepair,
   getArmorMax,
   getArmorRepairCost,
   getArmorUpgradeCost,
@@ -56,6 +62,7 @@ import {
   knifeName,
   loadSave,
   persistSave,
+  pickEnemySkin,
   randomCharacter,
   rollChestDrop,
   rollRandomAbility,
@@ -118,11 +125,31 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   hitMarker: number;
   muted: boolean;
+  medkits: number;
+  armorNeedsRepair: boolean;
+  turretsNeedRepair: boolean;
+  totalRepairCostR: number;
+  skillCutscene: {
+    id: AbilityId;
+    name: string;
+    subtitle: string;
+    color: string;
+    accent: string;
+    progress: number;
+    duration: number;
+    isPreview: boolean;
+  } | null;
   lastUnboxedKnife: {
     entry: InventoryEntry;
     chestRarity: number;
     rolledRarity: number;
     pityTriggered: 'none' | 'epic' | 'legendary' | 'mythic';
+    rarityPct: number;
+    oneInRarity: string;
+    exactItemPct: number;
+    oneInExactItem: string;
+    extraLines: string[];
+    showCutscene: boolean;
     timestamp: number;
   } | null;
   save: SaveData;
@@ -183,6 +210,26 @@ interface StormRingEntity {
   group: THREE.Group;
   elapsed: number;
   duration: number;
+}
+
+interface MedkitEntity {
+  mesh: THREE.Group;
+  pos: THREE.Vector3;
+  life: number;
+  bobPhase: number;
+}
+
+interface SkillCutsceneState {
+  id: AbilityId;
+  name: string;
+  subtitle: string;
+  color: string;
+  accent: string;
+  elapsed: number;
+  duration: number;
+  fovBoost: number;
+  rollAmt: number;
+  isPreview: boolean;
 }
 
 interface NpcZone {
@@ -279,6 +326,8 @@ export class KnifeArenaEngine {
   private knives: KnifeEntity[] = [];
   private smokes: SmokeEntity[] = [];
   private stormRings: StormRingEntity[] = [];
+  private medkitsWorld: MedkitEntity[] = [];
+  private skillCutscene: SkillCutsceneState | null = null;
 
   // Saved state
   private save: SaveData;
@@ -354,8 +403,14 @@ export class KnifeArenaEngine {
   private pointerLocked = false;
   private isDragging = false;
   private dragMoved = false;
+  private activeDragPointerId: number | null = null;
+  private activeDragIsTouch = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchJumpQueued = false;
+  private touchSlideQueued = false;
 
   // Loop
   private frameId = 0;
@@ -383,6 +438,7 @@ export class KnifeArenaEngine {
     canvas.style.display = 'block';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
+    canvas.style.touchAction = 'none';
     container.appendChild(canvas);
 
     this.scene = new THREE.Scene();
@@ -613,6 +669,7 @@ export class KnifeArenaEngine {
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
@@ -704,6 +761,10 @@ export class KnifeArenaEngine {
       this.useStorm();
     } else if (code === 'KeyQ') {
       this.useAbility();
+    } else if (code === 'KeyR') {
+      this.repairAllWithR();
+    } else if (code === 'KeyH') {
+      this.useMedkit();
     } else if (code === 'KeyE' || code === 'KeyB') {
       this.interact();
     }
@@ -714,19 +775,26 @@ export class KnifeArenaEngine {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
-    if (this.isMenusOpen() || this.cutscene || e.button !== 0) return;
+    if (this.isMenusOpen() || this.cutscene) return;
+    if (e.pointerType !== 'touch' && e.button !== 0) return;
     sound.unlock();
     if (this.pointerLocked) {
       this.throwKnife();
       return;
     }
-    // Attempt pointer lock for true FPS aim, while also supporting drag-to-look fallback
-    try {
-      this.renderer.domElement.requestPointerLock?.();
-    } catch {
-      // Fallback drag aim handles iframe restrictions
+    const isTouch = e.pointerType === 'touch';
+    if (!isTouch) {
+      // Attempt pointer lock for true FPS aim on desktop mouse, while supporting drag-to-look fallback
+      try {
+        this.renderer.domElement.requestPointerLock?.();
+      } catch {
+        // Fallback drag aim handles iframe restrictions
+      }
     }
+    if (this.activeDragPointerId !== null) return;
     this.isDragging = true;
+    this.activeDragPointerId = e.pointerId;
+    this.activeDragIsTouch = isTouch;
     this.dragMoved = false;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
@@ -737,22 +805,27 @@ export class KnifeArenaEngine {
     if (this.pointerLocked) {
       this.playerYaw -= e.movementX * MOUSE_SENS;
       this.playerPitch = THREE.MathUtils.clamp(this.playerPitch - e.movementY * MOUSE_SENS, -1.32, 1.32);
-    } else if (this.isDragging) {
+    } else if (this.isDragging && this.activeDragPointerId === e.pointerId) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      if (Math.abs(dx) + Math.abs(dy) > 2) this.dragMoved = true;
-      this.playerYaw -= dx * MOUSE_SENS * 1.45;
-      this.playerPitch = THREE.MathUtils.clamp(this.playerPitch - dy * MOUSE_SENS * 1.45, -1.32, 1.32);
+      const tapSlop = this.activeDragIsTouch ? 8 : 2;
+      if (Math.abs(dx) + Math.abs(dy) > tapSlop) this.dragMoved = true;
+      const sens = this.activeDragIsTouch ? MOUSE_SENS * 2.1 : MOUSE_SENS * 1.45;
+      this.playerYaw -= dx * sens;
+      this.playerPitch = THREE.MathUtils.clamp(this.playerPitch - dy * sens, -1.32, 1.32);
     }
   };
 
-  private handlePointerUp = (): void => {
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (this.activeDragPointerId !== null && e.pointerId !== this.activeDragPointerId) return;
     if (this.isDragging && !this.dragMoved && !this.isMenusOpen() && !this.cutscene) {
       this.throwKnife();
     }
     this.isDragging = false;
+    this.activeDragPointerId = null;
+    this.activeDragIsTouch = false;
   };
 
   private isMenusOpen(): boolean {
@@ -858,6 +931,28 @@ export class KnifeArenaEngine {
         }
       }
 
+      if (this.skillCutscene) {
+        this.skillCutscene.elapsed += dt;
+        if (this.skillCutscene.id === 'asura') {
+          const p = this.skillCutscene.elapsed / this.skillCutscene.duration;
+          this.skillCutscene.subtitle =
+            p < 0.33 ? 'UNSHEATHE THE BLADE' : p < 0.68 ? 'BIND THE WRIST TIGHT' : 'TIME SHATTERS';
+        }
+        if (this.skillCutscene.elapsed >= this.skillCutscene.duration) {
+          const wasAsuraPreview = this.skillCutscene.isPreview;
+          const endedId = this.skillCutscene.id;
+          this.skillCutscene = null;
+          if (!this.asuraRunning) {
+            this.worldTime = 1.0;
+            this.shadeColor = 'rgba(0,0,0,0)';
+          }
+          if (endedId === 'asura' && !wasAsuraPreview && this.cutscene) {
+            // Asura cutscene finishes via its timer; safety sync here
+          }
+          this.emitSnapshot(true);
+        }
+      }
+
       if (!this.cutscene) {
         this.updatePlayer(dt);
         if (this.inWave && this.toSpawn > 0) {
@@ -879,6 +974,7 @@ export class KnifeArenaEngine {
         this.updateKnives(dt);
         this.updateSmokes(dt);
         this.updateStormRings(dt);
+        this.updateMedkits(dt);
       }
     }
 
@@ -899,24 +995,28 @@ export class KnifeArenaEngine {
   private updatePlayer(dt: number): void {
     this.throwCd = Math.max(0, this.throwCd - dt);
 
-    const moveZ = (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) - (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0);
-    const moveX = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const keyZ = (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) - (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0);
+    const keyX = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const moveZ = THREE.MathUtils.clamp(keyZ + this.touchMoveY, -1, 1);
+    const moveX = THREE.MathUtils.clamp(keyX + this.touchMoveX, -1, 1);
 
     _forward.set(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw));
     _right.set(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
     _v1.set(0, 0, 0).addScaledVector(_forward, -moveZ).addScaledVector(_right, moveX);
-    if (_v1.lengthSq() > 0) _v1.normalize();
+    if (_v1.lengthSq() > 1) _v1.normalize();
 
     if (!this.playerOnGround) {
       this.playerVel.y -= PLAYER_GRAVITY * dt;
-    } else if (this.keys.has('Space')) {
+      this.touchJumpQueued = false;
+    } else if (this.keys.has('Space') || this.touchJumpQueued) {
       this.playerVel.y = PLAYER_JUMP_VELOCITY;
       this.playerOnGround = false;
+      this.touchJumpQueued = false;
     }
 
     if (
       this.playerOnGround &&
-      this.keys.has('KeyC') &&
+      (this.keys.has('KeyC') || this.touchSlideQueued) &&
       this.slideTimer <= 0 &&
       this.slideCd <= 0 &&
       this.dashTimer <= 0
@@ -925,6 +1025,7 @@ export class KnifeArenaEngine {
       this.slideCd = PLAYER_SLIDE_COOLDOWN;
       this.slideDir.copy(_v1.lengthSq() > 0.1 ? _v1 : _forward);
     }
+    this.touchSlideQueued = false;
 
     let vx = 0;
     let vz = 0;
@@ -1049,12 +1150,18 @@ export class KnifeArenaEngine {
       (Math.abs(curY - desiredY) > 1.5 ? desiredY : THREE.MathUtils.damp(curY, desiredY, 14, dt)) + sy,
       this.playerPos.z
     );
-    this.camera.rotation.set(this.playerPitch, this.playerYaw, this.slideTimer > 0 ? 0.06 : 0);
+    const cutRoll = this.skillCutscene
+      ? Math.sin((this.skillCutscene.elapsed / this.skillCutscene.duration) * Math.PI) * this.skillCutscene.rollAmt
+      : 0;
+    this.camera.rotation.set(this.playerPitch, this.playerYaw, (this.slideTimer > 0 ? 0.06 : 0) + cutRoll);
 
-    // Subtle FOV punch during dash/slide
-    const targetFov = this.dashTimer > 0 ? 86 : this.slideTimer > 0 ? 81 : 75;
+    // Dynamic FOV punch during dash/slide/skill cutscenes
+    const cutFov = this.skillCutscene
+      ? Math.sin((this.skillCutscene.elapsed / this.skillCutscene.duration) * Math.PI) * this.skillCutscene.fovBoost
+      : 0;
+    const targetFov = (this.dashTimer > 0 ? 86 : this.slideTimer > 0 ? 81 : 75) + cutFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 12, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 14, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -1278,7 +1385,9 @@ export class KnifeArenaEngine {
     const group = new THREE.Group();
     group.position.set(px, 0, pz);
     const rig = new RobloxRig3D(this.textures.contactShadow);
-    rig.build(randomCharacter());
+    // Dedicated distinct enemy skin per tier & wave
+    const enemySkin = pickEnemySkin(w, armored, this.nextBotId);
+    rig.build(enemySkin);
     rig.setArmor(armored);
     group.add(rig.root);
     this.wavesGroup.add(group);
@@ -1359,7 +1468,17 @@ export class KnifeArenaEngine {
           if (targetTurret && this.guns) {
             const destroyedNow = this.guns.damageTurret(targetTurret.index, b.damage);
             if (destroyedNow) {
-              this.showToast('A Defense Gun was destroyed! Press [E] or [U] to repair', '#f87171');
+              const repCost = this.guns.getRepairCostFor(targetTurret.index);
+              if (repCost > 0 && this.save.coins >= repCost) {
+                this.save.coins -= repCost;
+                this.guns.repairTurret(targetTurret.index);
+                sound.playStick(true);
+                this.showToast(`AUTO-REPAIRED Defense Gun! (-${repCost.toLocaleString()} coins)`, '#38bdf8');
+                persistSave(this.save);
+                this.emitSnapshot(true);
+              } else {
+                this.showToast(`Defense Gun destroyed! Press [R] to repair (${repCost.toLocaleString()} coins)`, '#f87171');
+              }
             }
           } else {
             this.damagePlayer(b.damage);
@@ -1439,6 +1558,10 @@ export class KnifeArenaEngine {
       this.setStatus('Knife Storm charged! Press F');
     }
 
+    if (Math.random() < MEDKIT_DROP_CHANCE) {
+      this.spawnMedkitPickup(bot.group.position);
+    }
+
     if (Math.random() < CRATE_DROP_CHANCE) {
       const r = rollRarity();
       this.save.crates.push(r);
@@ -1473,7 +1596,16 @@ export class KnifeArenaEngine {
       rem -= absorbed;
       if (this.save.armorHp <= 0) {
         this.save.armorHp = 0;
-        this.showToast('ARMOR BROKEN! Press [U] to repair', '#f87171');
+        const maxArm = getArmorMax(this.save.armorLevel);
+        const repairCost = maxArm > 0 ? getArmorRepairCost(0, maxArm) : 0;
+        if (maxArm > 0 && this.save.coins >= repairCost) {
+          this.save.coins -= repairCost;
+          this.save.armorHp = maxArm;
+          sound.playStick(true);
+          this.showToast(`AUTO-REPAIRED ARMOR! (-${repairCost.toLocaleString()} coins)`, '#38bdf8');
+        } else {
+          this.showToast(`ARMOR BROKEN! Press [R] to repair (${repairCost.toLocaleString()} coins)`, '#f87171');
+        }
       }
       persistSave(this.save);
     }
@@ -1596,6 +1728,9 @@ export class KnifeArenaEngine {
       started = true;
     }
 
+    if (started && ab !== 'asura') {
+      this.triggerSkillCutscene(ab, false);
+    }
     if (started) {
       this.abilityCd = ABILITIES[ab].cooldown;
       const nextUses = Math.max(0, usesLeft - 1);
@@ -1618,8 +1753,8 @@ export class KnifeArenaEngine {
 
   private startDash(): boolean {
     if (this.dashTimer > 0 || this.slideTimer > 0) return false;
-    const moveZ = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0);
-    const moveX = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const moveZ = THREE.MathUtils.clamp(((this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0)) + this.touchMoveY, -1, 1);
+    const moveX = THREE.MathUtils.clamp(((this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)) + this.touchMoveX, -1, 1);
     _forward.set(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw));
     _right.set(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
     _v1.set(0, 0, 0).addScaledVector(_forward, -moveZ).addScaledVector(_right, moveX);
@@ -1833,27 +1968,67 @@ export class KnifeArenaEngine {
     this.asuraTimers = [];
   }
 
+  private triggerSkillCutscene(id: AbilityId, isPreview: boolean): void {
+    const meta: Record<AbilityId, { subtitle: string; color: string; accent: string; duration: number; fovBoost: number; rollAmt: number; slow: number }> = {
+      dash: { subtitle: 'KINETIC BURST', color: '#f59e0b', accent: '#fef08a', duration: 0.65, fovBoost: 14, rollAmt: 0.08, slow: 0.8 },
+      blink: { subtitle: 'PHASE SHIFT', color: '#06b6d4', accent: '#a5f3fc', duration: 0.72, fovBoost: 16, rollAmt: -0.09, slow: 0.55 },
+      flash: { subtitle: 'TACTICAL STROBE', color: '#e2e8f0', accent: '#fde047', duration: 0.85, fovBoost: 8, rollAmt: 0.05, slow: 0.7 },
+      frost: { subtitle: 'ABSOLUTE ZERO', color: '#38bdf8', accent: '#e0f2fe', duration: 1.15, fovBoost: -8, rollAmt: 0.06, slow: 0.28 },
+      smoke: { subtitle: 'SHADOW SCREEN', color: '#94a3b8', accent: '#cbd5e1', duration: 0.75, fovBoost: 5, rollAmt: -0.04, slow: 0.85 },
+      poison: { subtitle: 'VENOM PLAGUE', color: '#84cc16', accent: '#bef264', duration: 1.25, fovBoost: -7, rollAmt: 0.07, slow: 0.32 },
+      thunder: { subtitle: 'SKY JUDGMENT', color: '#facc15', accent: '#38bdf8', duration: 1.25, fovBoost: 15, rollAmt: -0.1, slow: 0.22 },
+      heal: { subtitle: 'VITAL RESTORE', color: '#22c55e', accent: '#fde047', duration: 1.05, fovBoost: -6, rollAmt: 0.04, slow: 0.5 },
+      asura: { subtitle: 'UNSHEATHE THE BLADE', color: '#ef4444', accent: '#facc15', duration: 2.2, fovBoost: -14, rollAmt: 0.09, slow: 0.05 },
+      cosmic: { subtitle: 'SUPERNOVA RIFT', color: '#a855f7', accent: '#38bdf8', duration: 1.65, fovBoost: 18, rollAmt: -0.11, slow: 0.14 },
+    };
+    const m = meta[id];
+    this.skillCutscene = {
+      id,
+      name: ABILITIES[id].name.toUpperCase(),
+      subtitle: m.subtitle,
+      color: m.color,
+      accent: m.accent,
+      elapsed: 0,
+      duration: m.duration,
+      fovBoost: m.fovBoost,
+      rollAmt: m.rollAmt,
+      isPreview,
+    };
+    if (!this.asuraRunning && m.slow < 0.9) {
+      this.worldTime = m.slow;
+    }
+    this.emitSnapshot(true);
+  }
+
+  public previewSkillCutscene(id: AbilityId): void {
+    sound.unlock();
+    this.closeLocker();
+    if (id === 'asura') sound.playAsura();
+    else if (id === 'thunder' || id === 'cosmic' || id === 'frost') sound.playStorm();
+    else if (id === 'heal') sound.playCrateOpen(3);
+    else if (id === 'poison' || id === 'smoke' || id === 'flash') sound.playSmoke();
+    else sound.playDash();
+    this.shakeTimer = Math.max(this.shakeTimer, id === 'thunder' || id === 'cosmic' ? 0.55 : 0.25);
+    this.triggerSkillCutscene(id, true);
+  }
+
   private startAsura(): void {
     this.clearAsuraTimers();
     this.cutscene = true;
-    this.worldTime = 0.0;
-    this.shadeColor = 'rgba(0,0,0,0.62)';
-    this.bannerText = 'ASURA';
+    this.worldTime = 0.05;
+    this.shadeColor = 'rgba(0,0,0,0.58)';
+    this.bannerText = '';
     sound.playAsura();
+    this.triggerSkillCutscene('asura', false);
     this.emitSnapshot(true);
 
     const t1 = window.setTimeout(() => {
-      this.bannerText = 'You grab your blade...';
-      this.playerPitch = Math.max(-1.1, this.playerPitch - 0.5);
+      this.playerPitch = Math.max(-0.85, this.playerPitch - 0.32);
+      this.shakeTimer = 0.35;
       this.emitSnapshot(true);
-    }, 1100);
+    }, 800);
 
     const t2 = window.setTimeout(() => {
-      this.bannerText = 'You wrap the bandage tight.';
-      this.emitSnapshot(true);
-    }, 2300);
-
-    const t3 = window.setTimeout(() => {
       this.cutscene = false;
       this.playerPitch = 0;
       this.shadeColor = 'rgba(26, 90, 180, 0.22)';
@@ -1861,9 +2036,162 @@ export class KnifeArenaEngine {
       this.asuraRunning = true;
       this.asuraActiveLeft = 10.0;
       this.emitSnapshot(true);
-    }, 3800);
+    }, 2200);
 
-    this.asuraTimers.push(t1, t2, t3);
+    this.asuraTimers.push(t1, t2);
+  }
+
+  // ================= Medkits & [R] Quick Repair =================
+
+  private spawnMedkitPickup(pos: THREE.Vector3): void {
+    const g = new THREE.Group();
+    const boxMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3, metalness: 0.12 });
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#ef4444',
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+    });
+    const glowRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.62, 20),
+      new THREE.MeshBasicMaterial({ color: '#4ade80', transparent: true, opacity: 0.6, side: THREE.DoubleSide })
+    );
+    glowRing.rotation.x = -Math.PI / 2;
+    glowRing.position.y = 0.06;
+    g.add(glowRing);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.36), boxMat);
+    body.position.y = 0.55;
+    body.castShadow = true;
+    g.add(body);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.4), crossMat);
+    crossV.position.y = 0.55;
+    g.add(crossV);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.4), crossMat);
+    crossH.position.y = 0.55;
+    g.add(crossH);
+
+    g.position.set(pos.x, 0, pos.z);
+    this.wavesGroup.add(g);
+    this.medkitsWorld.push({ mesh: g, pos: new THREE.Vector3(pos.x, 0, pos.z), life: 24, bobPhase: Math.random() * 6 });
+  }
+
+  private updateMedkits(dt: number): void {
+    for (let i = this.medkitsWorld.length - 1; i >= 0; i--) {
+      const mk = this.medkitsWorld[i];
+      mk.life -= dt;
+      mk.bobPhase += dt * 3.2;
+      mk.mesh.rotation.y += dt * 1.4;
+      mk.mesh.position.y = Math.sin(mk.bobPhase) * 0.1;
+
+      const dist = Math.hypot(this.playerPos.x - mk.pos.x, this.playerPos.z - mk.pos.z);
+      if (dist < 1.85) {
+        if (this.playerHealth < PLAYER_MAX_HEALTH) {
+          this.playerHealth = Math.min(PLAYER_MAX_HEALTH, this.playerHealth + MEDKIT_HEAL_AMOUNT);
+          sound.playCrateOpen(2);
+          this.showToast(`MEDKIT PICKUP! +${MEDKIT_HEAL_AMOUNT} HP`, '#4ade80');
+        } else if (this.save.medkits < MAX_MEDKITS) {
+          this.save.medkits += 1;
+          sound.playCrateOpen(1);
+          this.showToast(`MEDKIT STORED! (${this.save.medkits}/${MAX_MEDKITS}) Press [H]`, '#4ade80');
+          persistSave(this.save);
+        } else {
+          this.showToast('Medkit pouch full (20/20)!', '#fbbf24');
+        }
+        this.wavesGroup.remove(mk.mesh);
+        this.medkitsWorld.splice(i, 1);
+        this.emitSnapshot(true);
+        continue;
+      }
+
+      if (mk.life <= 0) {
+        this.wavesGroup.remove(mk.mesh);
+        this.medkitsWorld.splice(i, 1);
+      }
+    }
+  }
+
+  public buyMedkit(): void {
+    sound.unlock();
+    if (this.save.medkits >= MAX_MEDKITS) {
+      this.shopMessage = `Medkit pouch is full (${MAX_MEDKITS}/${MAX_MEDKITS}).`;
+      this.emitSnapshot(true);
+      return;
+    }
+    if (this.save.coins < MEDKIT_COST) {
+      this.shopMessage = `Need ${MEDKIT_COST} coins to buy a Medkit.`;
+      this.emitSnapshot(true);
+      return;
+    }
+    this.save.coins -= MEDKIT_COST;
+    this.save.medkits += 1;
+    sound.playCrateOpen(1);
+    this.shopMessage = `Bought 1 Medkit! (${this.save.medkits}/${MAX_MEDKITS} carried · Press [H] anytime)`;
+    persistSave(this.save);
+    this.emitSnapshot(true);
+  }
+
+  public useMedkit(): void {
+    sound.unlock();
+    if (this.playerHealth >= PLAYER_MAX_HEALTH) {
+      this.showToast('Health is already full (100/100)!', '#38bdf8');
+      return;
+    }
+    if (this.save.medkits <= 0) {
+      this.showToast(`No Medkits left! Buy in Upgrades [U] (${MEDKIT_COST} coins)`, '#f87171');
+      return;
+    }
+    this.save.medkits -= 1;
+    const before = this.playerHealth;
+    this.playerHealth = Math.min(PLAYER_MAX_HEALTH, this.playerHealth + MEDKIT_HEAL_AMOUNT);
+    const gained = this.playerHealth - before;
+    sound.playCrateOpen(2);
+    this.shadeColor = 'rgba(34, 197, 94, 0.25)';
+    window.setTimeout(() => {
+      if (!this.asuraRunning && !this.cutscene && !this.skillCutscene) this.shadeColor = 'rgba(0,0,0,0)';
+    }, 260);
+    this.showToast(`Used Medkit! +${gained} HP (${this.save.medkits} left)`, '#4ade80');
+    persistSave(this.save);
+    this.emitSnapshot(true);
+  }
+
+  public repairAllWithR(): void {
+    sound.unlock();
+    const maxArm = getArmorMax(this.save.armorLevel);
+    const turretCost = this.guns ? this.guns.getTotalRepairCost() : 0;
+    const plan = evaluateAutoRepair(
+      this.save.coins,
+      this.save.armorHp,
+      maxArm,
+      turretCost,
+      (c) => c
+    );
+    if (plan.totalCost <= 0) {
+      this.showToast('Armor & all 6 Defense Guns are at full HP!', '#38bdf8');
+      return;
+    }
+    const parts: string[] = [];
+    let spent = 0;
+    if (plan.armorCost > 0 && this.save.coins >= plan.armorCost) {
+      this.save.coins -= plan.armorCost;
+      this.save.armorHp = maxArm;
+      spent += plan.armorCost;
+      parts.push('Armor');
+    }
+    if (plan.turretCost > 0 && this.save.coins >= plan.turretCost && this.guns) {
+      this.save.coins -= plan.turretCost;
+      this.guns.repairAll();
+      spent += plan.turretCost;
+      parts.push('Turrets');
+    }
+    if (parts.length > 0) {
+      sound.playStick(true);
+      this.showToast(`Repaired ${parts.join(' & ')}! (-${spent.toLocaleString()} coins)`, '#4ade80');
+      persistSave(this.save);
+      this.emitSnapshot(true);
+    } else {
+      this.showToast(`Need ${plan.totalCost.toLocaleString()} coins to repair Armor & Turrets!`, '#f87171');
+    }
   }
 
   // ================= NPC Interaction =================
@@ -1967,10 +2295,16 @@ export class KnifeArenaEngine {
     this.setStatus(firstBattleWave ? 'STARTING REINFORCEMENT!' : `${diff} Wave ${wave} started`);
     this.spawnBatch();
     this.emitSnapshot(true);
-    try {
-      this.renderer.domElement.requestPointerLock?.();
-    } catch {
-      // Safe fallback
+    const isCoarse =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    if (!isCoarse) {
+      try {
+        this.renderer.domElement.requestPointerLock?.();
+      } catch {
+        // Safe fallback
+      }
     }
   }
 
@@ -1998,6 +2332,8 @@ export class KnifeArenaEngine {
     this.knives = [];
     this.smokes = [];
     this.stormRings = [];
+    this.medkitsWorld = [];
+    this.skillCutscene = null;
     this.guns?.resetAll();
   }
 
@@ -2653,13 +2989,12 @@ export class KnifeArenaEngine {
       this.save.inventory.push(entry);
     }
 
-    this.lastUnboxedKnife = {
-      entry,
-      chestRarity: crateTier,
-      rolledRarity: r,
-      pityTriggered: drop.pityTriggered,
-      timestamp: Date.now(),
-    };
+    const oddsInfo = computeChestPullOdds(
+      drop.effectiveOdds,
+      r,
+      KNIFE_TYPES.length,
+      skinPool.length
+    );
 
     const pityNote =
       drop.pityTriggered === 'mythic'
@@ -2670,7 +3005,8 @@ export class KnifeArenaEngine {
             ? ' [EPIC+ PITY!]'
             : '';
 
-    const lines = [`Opened ${chest.name} → ${knifeName(entry)} (${RARITY_NAMES[r]})${pityNote}`];
+    const extraLines: string[] = [];
+    const lines = [`Opened ${chest.name} → ${knifeName(entry)} (${RARITY_NAMES[r]} · ${oddsInfo.oneInRarity})${pityNote}`];
     let fresh = !alreadyOwned;
 
     const ab = abilityForRarity(r);
@@ -2680,11 +3016,15 @@ export class KnifeArenaEngine {
         this.save.ownedAbilities.push(ab);
         this.save.abilityUses[ab] = SKILL_MAX_USES;
         if (!this.save.equippedAbility) this.save.equippedAbility = ab;
-        lines.push(`New skill: ${ABILITIES[ab].name} (${SKILL_MAX_USES}/${SKILL_MAX_USES} uses)`);
+        const msg = `New skill: ${ABILITIES[ab].name} (${SKILL_MAX_USES}/${SKILL_MAX_USES} uses)`;
+        lines.push(msg);
+        extraLines.push(msg);
         fresh = true;
       } else if ((this.save.abilityUses[ab] ?? 0) < SKILL_MAX_USES) {
         this.save.abilityUses[ab] = SKILL_MAX_USES;
-        lines.push(`Refilled skill: ${ABILITIES[ab].name} (${SKILL_MAX_USES}/${SKILL_MAX_USES} uses)`);
+        const msg = `Refilled skill: ${ABILITIES[ab].name} (${SKILL_MAX_USES}/${SKILL_MAX_USES} uses)`;
+        lines.push(msg);
+        extraLines.push(msg);
         fresh = true;
       }
     }
@@ -2692,7 +3032,9 @@ export class KnifeArenaEngine {
     for (const ch of CHARACTERS) {
       if (ch.rarity === r && !this.save.ownedCharacters.includes(ch.name)) {
         this.save.ownedCharacters.push(ch.name);
-        lines.push(`New character: ${ch.name}`);
+        const msg = `New character: ${ch.name}`;
+        lines.push(msg);
+        extraLines.push(msg);
         fresh = true;
         break;
       }
@@ -2700,12 +3042,76 @@ export class KnifeArenaEngine {
 
     if (!fresh) {
       this.save.coins += DUPLICATE_REFUND;
-      lines.push(`Duplicate knife bonus: +${DUPLICATE_REFUND} coins`);
+      const msg = `Duplicate knife bonus: +${DUPLICATE_REFUND} coins`;
+      lines.push(msg);
+      extraLines.push(msg);
     }
+
+    this.lastUnboxedKnife = {
+      entry,
+      chestRarity: crateTier,
+      rolledRarity: r,
+      pityTriggered: drop.pityTriggered,
+      rarityPct: oddsInfo.rarityPct,
+      oneInRarity: oddsInfo.oneInRarity,
+      exactItemPct: oddsInfo.exactItemPct,
+      oneInExactItem: oddsInfo.oneInExactItem,
+      extraLines,
+      showCutscene: true,
+      timestamp: Date.now(),
+    };
 
     this.lockerInfo = lines.join('\n');
     persistSave(this.save);
     this.emitSnapshot(true);
+  }
+
+  public clearChestCutscene(): void {
+    if (this.lastUnboxedKnife && this.lastUnboxedKnife.showCutscene) {
+      this.lastUnboxedKnife = { ...this.lastUnboxedKnife, showCutscene: false };
+      this.emitSnapshot(true);
+    }
+  }
+
+  public setTouchMove(x: number, y: number): void {
+    this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public triggerThrow(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.throwKnife();
+  }
+
+  public triggerJump(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.touchJumpQueued = true;
+  }
+
+  public triggerSlide(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.touchSlideQueued = true;
+  }
+
+  public triggerStorm(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.useStorm();
+  }
+
+  public triggerAbility(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.useAbility();
+  }
+
+  public triggerInteract(): void {
+    if (this.isMenusOpen() || this.cutscene) return;
+    sound.unlock();
+    this.interact();
   }
 
   public openCrate(): void {
@@ -2836,6 +3242,25 @@ export class KnifeArenaEngine {
       pointerLocked: this.pointerLocked,
       hitMarker: this.hitMarker,
       muted: sound.muted,
+      medkits: this.save.medkits,
+      armorNeedsRepair: this.save.armorLevel > 0 && this.save.armorHp < getArmorMax(this.save.armorLevel),
+      turretsNeedRepair: (this.guns ? this.guns.getTotalRepairCost() : 0) > 0,
+      totalRepairCostR:
+        (this.save.armorLevel > 0 && this.save.armorHp < getArmorMax(this.save.armorLevel)
+          ? getArmorRepairCost(this.save.armorHp, getArmorMax(this.save.armorLevel))
+          : 0) + (this.guns ? this.guns.getTotalRepairCost() : 0),
+      skillCutscene: this.skillCutscene
+        ? {
+            id: this.skillCutscene.id,
+            name: this.skillCutscene.name,
+            subtitle: this.skillCutscene.subtitle,
+            color: this.skillCutscene.color,
+            accent: this.skillCutscene.accent,
+            progress: Math.min(1, this.skillCutscene.elapsed / Math.max(0.01, this.skillCutscene.duration)),
+            duration: this.skillCutscene.duration,
+            isPreview: this.skillCutscene.isPreview,
+          }
+        : null,
       lastUnboxedKnife: this.lastUnboxedKnife,
       save: {
         ...this.save,
@@ -2862,6 +3287,7 @@ export class KnifeArenaEngine {
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown);

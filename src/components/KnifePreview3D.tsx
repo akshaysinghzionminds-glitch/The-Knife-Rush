@@ -35,6 +35,7 @@ export function KnifePreview3D({
     pivot: THREE.Group;
     knife: THREE.Group | null;
     rimLight: THREE.PointLight;
+    renderNow: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -47,6 +48,7 @@ export function KnifePreview3D({
       antialias: true,
       alpha: true,
       powerPreference: 'default',
+      preserveDrawingBuffer: true,
     });
     const isSoftwareGl = detectSoftwareGl(renderer.getContext());
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -72,12 +74,12 @@ export function KnifePreview3D({
     camera.position.set(0, 0.05, 0.65);
     camera.lookAt(0, -0.015, 0);
 
-    scene.add(new THREE.HemisphereLight('#f1f5f9', '#0f172a', 0.9));
-    const key = new THREE.DirectionalLight('#f8fafc', 1.75);
+    scene.add(new THREE.HemisphereLight('#ffffff', '#1e293b', 1.25));
+    const key = new THREE.DirectionalLight('#f8fafc', 1.9);
     key.position.set(1.8, 2.6, 2.4);
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight('#93c5fd', 1.15);
+    const rim = new THREE.DirectionalLight('#93c5fd', 1.35);
     rim.position.set(-2.2, 1.0, -2.0);
     scene.add(rim);
 
@@ -87,7 +89,12 @@ export function KnifePreview3D({
 
     const pivot = new THREE.Group();
     scene.add(pivot);
-    stageRef.current = { pivot, knife: null, rimLight };
+    const renderNow = () => {
+      pivot.rotation.y = rotRef.current.yaw;
+      pivot.rotation.x = rotRef.current.pitch;
+      renderer.render(scene, camera);
+    };
+    stageRef.current = { pivot, knife: null, rimLight, renderNow };
 
     // Build initial knife
     const buildKnife = (tIdx: number, sIdx: number) => {
@@ -114,6 +121,7 @@ export function KnifePreview3D({
     };
 
     buildKnife(typeIndex, skinIndex);
+    renderNow();
 
     const handleResize = () => {
       if (!el) return;
@@ -231,6 +239,7 @@ export function KnifePreview3D({
     rotRef.current.yaw = t.silhouette === 'karambit' ? -Math.PI * 0.52 : -0.45;
     rotRef.current.pitch = t.silhouette === 'karambit' ? 0.08 : 0.78;
     rotRef.current.autoSpin = true;
+    st.renderNow();
   }, [typeIndex, skinIndex]);
 
   return (

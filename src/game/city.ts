@@ -115,6 +115,56 @@ const CITIZEN_PROFILES: { role: string; look: CharacterDef; lines: string[] }[] 
     look: { name: 'Security', rarity: 1, skin: '#b58460', shirt: '#0f172a', pants: '#1e293b', face: 'visor', faceColor: '#475569', acc: 'none', accColor: '#fff', glow: 0, glowColor: '#fff' },
     lines: ['Cameras cover the whole avenue. Good luck in your wave.', 'Press F when Knife Storm is charged if they close in.'],
   },
+  {
+    role: 'Firefighter',
+    look: { name: 'Firefighter', rarity: 1, skin: '#d4a373', shirt: '#b91c1c', pants: '#18181b', face: 'visor', faceColor: '#fbbf24', acc: 'scarf', accColor: '#facc15', glow: 0.15, glowColor: '#f59e0b' },
+    lines: ['Hydrants are checked every morning.', 'Press [R] to repair damaged turrets and armor fast!'],
+  },
+  {
+    role: 'Paramedic',
+    look: { name: 'Paramedic', rarity: 1, skin: '#f2c9a8', shirt: '#0d9488', pants: '#134e4a', face: 'eyes', faceColor: '#111111', acc: 'scarf', accColor: '#f8fafc', glow: 0, glowColor: '#fff' },
+    lines: ['Keep a Medkit ready — press [H] to patch yourself up!', 'Enemies sometimes drop glowing medkits mid-wave.'],
+  },
+  {
+    role: 'Street DJ',
+    look: { name: 'Street DJ', rarity: 2, skin: '#7c4a2d', shirt: '#6d28d9', pants: '#0f172a', face: 'visor', faceColor: '#f472b6', acc: 'cape', accColor: '#ec4899', glow: 0.45, glowColor: '#e879f9' },
+    lines: ['Spinning beats by the crosswalk till sunset!', 'Heard that new Rainbow Fade Karambit gleams under the sun.'],
+  },
+  {
+    role: 'Botanist',
+    look: { name: 'Botanist', rarity: 0, skin: '#e8be9e', shirt: '#3f6212', pants: '#44403c', face: 'eyes', faceColor: '#111111', acc: 'scarf', accColor: '#84cc16', glow: 0, glowColor: '#fff' },
+    lines: ['The plaza planters just bloomed this morning.', 'Careful with that Poison blade near my hedges!'],
+  },
+  {
+    role: 'Skater',
+    look: { name: 'Skater', rarity: 1, skin: '#c99771', shirt: '#ea580c', pants: '#1e3a8a', face: 'eyes', faceColor: '#111111', acc: 'cape', accColor: '#0f172a', glow: 0, glowColor: '#fff' },
+    lines: ['Slide [C] into Dash [Q] makes the sickest combo!', 'Try beating Wave 5 on Hard mode.'],
+  },
+  {
+    role: 'Painter',
+    look: { name: 'Painter', rarity: 1, skin: '#f5d0b5', shirt: '#db2777', pants: '#374151', face: 'eyes', faceColor: '#111111', acc: 'scarf', accColor: '#fde047', glow: 0, glowColor: '#fff' },
+    lines: ['I paint murals along the east brick block.', 'The sunset sky reflects right off anodized blades.'],
+  },
+  {
+    role: 'Reporter',
+    look: { name: 'Reporter', rarity: 1, skin: '#9d6b47', shirt: '#0369a1', pants: '#1e293b', face: 'eyes', faceColor: '#111111', acc: 'scarf', accColor: '#e2e8f0', glow: 0, glowColor: '#fff' },
+    lines: ['Live coverage of today’s plaza defense!', 'Viewers love seeing those Mythic Relic Coffers open.'],
+  },
+  {
+    role: 'Scientist',
+    look: { name: 'Scientist', rarity: 2, skin: '#ecc6a8', shirt: '#f1f5f9', pants: '#334155', face: 'visor', faceColor: '#22d3ee', acc: 'halo', accColor: '#38bdf8', glow: 0.4, glowColor: '#22d3ee' },
+    lines: ['Our auto-repair drones restore turrets when you have coins.', 'Pity trackers guarantee high-tier drops eventually!'],
+  },
+  {
+    role: 'Musician',
+    look: { name: 'Musician', rarity: 1, skin: '#b07a52', shirt: '#9f1239', pants: '#1c1917', face: 'eyes', faceColor: '#111111', acc: 'cape', accColor: '#4c0519', glow: 0, glowColor: '#fff' },
+    lines: ['Nothing beats acoustic chords by the fountain.', 'Every blade here sings when it slices the air!'],
+  },
+  {
+    role: 'Pilot',
+    look: { name: 'Pilot', rarity: 2, skin: '#d6a47c', shirt: '#1d4ed8', pants: '#0f172a', face: 'visor', faceColor: '#fde047', acc: 'scarf', accColor: '#f59e0b', glow: 0.25, glowColor: '#fbbf24' },
+    lines: ['Clear skies above downtown today.', 'Wait till you unleash Cosmic Nova in the arena!'],
+  },
 ];
 
 function createCar(color: string): THREE.Group {
@@ -961,14 +1011,14 @@ export class CityEnvironment {
       });
     }
 
-    // 6 hanging-out plaza citizens (around fountain, benches, shops)
+    // 6 hanging-out plaza citizens (unique skins #16–#21, zero overlap with walkers #0–#15!)
     const hangouts: [THREE.Vector3, number, number][] = [
-      [new THREE.Vector3(-4.6, 0, -15.6), Math.PI * 0.8, 0], // Barista by fountain
-      [new THREE.Vector3(4.8, 0, -15.6), -Math.PI * 0.75, 8], // Tourist by fountain
-      [new THREE.Vector3(-30.2, 0, 6.2), Math.PI * 0.5, 5], // Chef by west bench
-      [new THREE.Vector3(30.2, 0, -6.2), -Math.PI * 0.5, 1], // Officer by east bench
-      [new THREE.Vector3(-23.5, 0, -24.5), Math.PI * 0.15, 7], // Shopkeeper near north corner
-      [new THREE.Vector3(23.5, 0, 25.5), Math.PI * 0.85, 11], // Security south-east corner
+      [new THREE.Vector3(-4.6, 0, -15.6), Math.PI * 0.8, 16], // Botanist by fountain
+      [new THREE.Vector3(4.8, 0, -15.6), -Math.PI * 0.75, 17], // Skater by fountain
+      [new THREE.Vector3(-30.2, 0, 6.2), Math.PI * 0.5, 18], // Painter by west bench
+      [new THREE.Vector3(30.2, 0, -6.2), -Math.PI * 0.5, 19], // Reporter by east bench
+      [new THREE.Vector3(-23.5, 0, -24.5), Math.PI * 0.15, 20], // Scientist near north corner
+      [new THREE.Vector3(23.5, 0, 25.5), Math.PI * 0.85, 21], // Pilot south-east corner
     ];
     for (const [pos, rot, profIdx] of hangouts) {
       const profile = CITIZEN_PROFILES[profIdx % CITIZEN_PROFILES.length];

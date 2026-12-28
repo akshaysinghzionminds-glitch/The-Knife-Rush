@@ -6,6 +6,7 @@ import {
   Flame,
   Lock,
   Package,
+  Play,
   Snowflake,
   Sparkles,
   X,
@@ -22,6 +23,7 @@ import {
   SKILL_MAX_USES,
   SKILL_ROLL_COST,
   SKINS,
+  formatOneInOdds,
   getCharacter,
   getEffectiveChestOdds,
   knifeName,
@@ -235,7 +237,7 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
                     {mythicGuaranteed
                       ? 'NEXT OPEN: 100% MYTHIC!'
                       : mythicSoftActive
-                        ? `Soft pity ON (+${(pity.mythic - PITY_LIMITS.mythicSoftStart + 1) * 5}% Mythic)`
+                        ? `Soft pity ON (+${(pity.mythic - PITY_LIMITS.mythicSoftStart + 1) * 2}% Mythic)`
                         : `Soft pity at ${PITY_LIMITS.mythicSoftStart} · Hard at ${PITY_LIMITS.mythic}`}
                   </div>
                 </div>
@@ -341,26 +343,34 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
                         </div>
                         {RARITY_NAMES.map((rName, rIdx) => {
                           const chance = liveOdds[rIdx];
+                          const oneIn = chance > 0 && chance < 100 ? formatOneInOdds(chance) : '';
                           return (
-                            <div key={rName} className="flex items-center gap-1.5 text-[11px]">
-                              <span
-                                className="w-16 shrink-0 truncate font-medium"
-                                style={{ color: RARITY_COLORS[rIdx] }}
-                              >
-                                {rName}
-                              </span>
-                              <div className="flex-1 h-1.5 rounded-full bg-black/45 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full"
-                                  style={{
-                                    width: `${chance}%`,
-                                    backgroundColor: RARITY_COLORS[rIdx],
-                                  }}
-                                />
+                            <div key={rName} className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 text-[11px]">
+                                <span
+                                  className="w-16 shrink-0 truncate font-medium"
+                                  style={{ color: RARITY_COLORS[rIdx] }}
+                                >
+                                  {rName}
+                                </span>
+                                <div className="flex-1 h-1.5 rounded-full bg-black/45 overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${chance}%`,
+                                      backgroundColor: RARITY_COLORS[rIdx],
+                                    }}
+                                  />
+                                </div>
+                                <span className="w-11 text-right font-mono-num text-white shrink-0">
+                                  {chance.toFixed(chance % 1 === 0 ? 0 : 1)}%
+                                </span>
                               </div>
-                              <span className="w-11 text-right font-mono-num text-white shrink-0">
-                                {chance.toFixed(chance % 1 === 0 ? 0 : 1)}%
-                              </span>
+                              {oneIn && (
+                                <div className="text-[10px] font-mono-num text-slate-300/80 text-right leading-none">
+                                  {oneIn}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -632,10 +642,17 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
                     const active = hud.save.equippedAbility === abId;
                     const usesLeft = hud.save.abilityUses[abId] ?? 0;
                     return (
-                      <button
+                      <div
                         key={abId}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => engine?.equipAbility(abId)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            engine?.equipAbility(abId);
+                          }
+                        }}
                         className={`px-3 py-2 rounded-lg text-left text-sm transition-colors cursor-pointer border ${
                           active
                             ? 'bg-amber-500/20 border-amber-400 text-white'
@@ -644,9 +661,24 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium leading-tight">{def.name}</span>
-                          <span className="text-xs font-mono-num text-amber-300">
-                            {usesLeft}/{SKILL_MAX_USES} uses
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-xs font-mono-num text-amber-300">
+                              {usesLeft}/{SKILL_MAX_USES} uses
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`preview-skill-${abId}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                engine?.previewSkillCutscene(abId);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-[11px] font-semibold text-amber-200 border border-amber-300/30 transition-colors cursor-pointer"
+                              title={`Preview ${def.name} cutscene`}
+                            >
+                              <Play className="w-2.5 h-2.5 fill-current" />
+                              <span>Preview</span>
+                            </button>
+                          </div>
                         </div>
                         <div className="text-xs font-mono-num" style={{ color: RARITY_COLORS[def.rarity] }}>
                           {RARITY_NAMES[def.rarity]} · {def.cooldown}s cd
@@ -654,7 +686,7 @@ export function LockerModal({ hud, engine }: LockerModalProps) {
                         <div className="text-[11px] text-slate-400 leading-tight mt-0.5">
                           {def.desc}
                         </div>
-                      </button>
+                      </div>
                     );
                   })
                 )}

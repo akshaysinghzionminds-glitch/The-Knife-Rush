@@ -2,12 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CHEST_DEFS,
+  ENEMY_SKINS,
   KNIFE_TYPES,
   PITY_LIMITS,
   SKINS,
+  computeChestPullOdds,
   defaultPity,
+  evaluateAutoRepair,
+  formatOneInOdds,
   getEffectiveChestOdds,
   normalizePity,
+  pickEnemySkin,
   rollChestDrop,
 } from './gameData';
 
@@ -55,20 +60,20 @@ test('hard and soft pity guarantee Epic+, Legendary+, and Mythic drops and reset
   assert.ok(epicRes.rarity >= 2);
   assert.equal(epicRes.nextPity.epic, 0);
 
-  // Legendary+ hard pity at 14 prior misses (15th open)
-  const legRes = rollChestDrop(0, { epic: 5, legendary: PITY_LIMITS.legendary - 1, mythic: 14, totalOpens: 14 }, () => 0.0);
+  // Legendary+ hard pity at PITY_LIMITS.legendary - 1 prior misses
+  const legRes = rollChestDrop(0, { epic: PITY_LIMITS.epic - 1, legendary: PITY_LIMITS.legendary - 1, mythic: PITY_LIMITS.legendary - 1, totalOpens: PITY_LIMITS.legendary - 1 }, () => 0.0);
   assert.equal(legRes.pityTriggered, 'legendary');
   assert.ok(legRes.rarity >= 3);
   assert.equal(legRes.nextPity.legendary, 0);
   assert.equal(legRes.nextPity.epic, 0);
 
-  // Mythic soft pity boosts Mythic chance starting at 30
+  // Mythic soft pity boosts Mythic chance starting at PITY_LIMITS.mythicSoftStart
   const baseMythic = getEffectiveChestOdds(0, defaultPity())[4];
-  const softMythic = getEffectiveChestOdds(0, { epic: 2, legendary: 10, mythic: PITY_LIMITS.mythicSoftStart + 2, totalOpens: 32 })[4];
+  const softMythic = getEffectiveChestOdds(0, { epic: 2, legendary: 10, mythic: PITY_LIMITS.mythicSoftStart + 2, totalOpens: PITY_LIMITS.mythicSoftStart + 2 })[4];
   assert.ok(softMythic > baseMythic, `Expected soft pity mythic ${softMythic} > base ${baseMythic}`);
 
-  // Mythic hard pity at 39 prior misses (40th open)
-  const mytRes = rollChestDrop(0, { epic: 5, legendary: 14, mythic: PITY_LIMITS.mythic - 1, totalOpens: 39 }, () => 0.0);
+  // Mythic hard pity at PITY_LIMITS.mythic - 1 prior misses
+  const mytRes = rollChestDrop(0, { epic: PITY_LIMITS.epic - 1, legendary: PITY_LIMITS.legendary - 1, mythic: PITY_LIMITS.mythic - 1, totalOpens: PITY_LIMITS.mythic - 1 }, () => 0.0);
   assert.equal(mytRes.pityTriggered, 'mythic');
   assert.equal(mytRes.rarity, 4);
   assert.equal(mytRes.effectiveOdds[4], 100);
@@ -83,4 +88,44 @@ test('normalizePity clamps corrupt values cleanly', () => {
   assert.equal(n.legendary, PITY_LIMITS.legendary);
   assert.equal(n.mythic, 12);
   assert.equal(n.totalOpens, 0);
+});
+
+test('enemy skins are unique and tier-matched to wave & armor', () => {
+  assert.ok(ENEMY_SKINS.length >= 12);
+  const names = new Set(ENEMY_SKINS.map((e) => e.name));
+  assert.equal(names.size, ENEMY_SKINS.length);
+  assert.equal(pickEnemySkin(1, false, 0).tier, 'light');
+  assert.equal(pickEnemySkin(1, true, 0).tier, 'heavy');
+  const elitePool = new Set([0, 1, 2, 3, 4, 5].map((seed) => pickEnemySkin(5, true, seed).tier));
+  assert.ok(elitePool.has('elite'));
+});
+
+test('formats 1-in-X odds and computes exact item chances accurately', () => {
+  assert.equal(formatOneInOdds(68), '1 in 1.5');
+  assert.equal(formatOneInOdds(33.33), '1 in 3');
+  assert.equal(formatOneInOdds(50), '1 in 2');
+  assert.equal(formatOneInOdds(0.5), '1 in 200');
+  assert.equal(formatOneInOdds(100), '1 in 1');
+  assert.equal(formatOneInOdds(0), '—');
+
+  const pull = computeChestPullOdds([68, 22, 7.5, 2, 0.5], 4, 5, 16);
+  assert.equal(pull.rarityPct, 0.5);
+  assert.equal(pull.oneInRarity, '1 in 200');
+  assert.equal(pull.oneInExactItem, '1 in 16,000');
+});
+
+test('evaluateAutoRepair handles affordable, partial, and full states', () => {
+  const full = evaluateAutoRepair(500, 100, 100, 0, () => 0);
+  assert.equal(full.shouldRepairArmor, false);
+  assert.equal(full.shouldRepairTurrets, false);
+
+  const broke = evaluateAutoRepair(50, 0, 100, 100, (m) => m);
+  assert.equal(broke.shouldRepairArmor, false);
+  assert.equal(broke.shouldRepairTurrets, false);
+  assert.equal(broke.canAffordAll, false);
+
+  const rich = evaluateAutoRepair(5000, 0, 100, 100, (m) => m);
+  assert.equal(rich.shouldRepairArmor, true);
+  assert.equal(rich.shouldRepairTurrets, true);
+  assert.equal(rich.canAffordAll, true);
 });

@@ -164,6 +164,7 @@ export interface SaveData {
   armorHp: number;
   damageLevel: number;
   gunLevel: number;
+  medkits: number;
   pity: PityState;
 }
 
@@ -179,13 +180,13 @@ export const RARITY_COLORS = [
   '#ff3333', // Mythic
 ] as const;
 
-export const RARITY_CHANCE = [60, 25, 10, 4, 1] as const;
+export const RARITY_CHANCE = [64, 24.5, 9.5, 1.8, 0.2] as const;
 
 export const PITY_LIMITS = {
-  epic: 6,
-  legendary: 15,
-  mythicSoftStart: 30,
-  mythic: 40,
+  epic: 10,
+  legendary: 35,
+  mythicSoftStart: 75,
+  mythic: 100,
 } as const;
 
 export const CHEST_DEFS: readonly ChestDef[] = [
@@ -195,7 +196,7 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     shortName: 'Common',
     tagline: 'Banded pine crate with factory steel blades',
     price: 300,
-    knifeOdds: [68, 22, 7.5, 2.0, 0.5],
+    knifeOdds: [72, 21.8, 5.5, 0.6, 0.1],
     accent: '#cbd5e1',
     secondary: '#94a3b8',
     glow: 'rgba(203, 213, 225, 0.16)',
@@ -210,7 +211,7 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     shortName: 'Rare',
     tagline: 'Reinforced cobalt polymer field locker',
     price: 900,
-    knifeOdds: [25, 50, 18, 5.5, 1.5],
+    knifeOdds: [29, 53.7, 15, 2.0, 0.3],
     accent: '#60a5fa',
     secondary: '#2563eb',
     glow: 'rgba(59, 130, 246, 0.25)',
@@ -225,7 +226,7 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     shortName: 'Epic',
     tagline: 'Runic amethyst chest with anodized steel',
     price: 2200,
-    knifeOdds: [5, 25, 48, 17, 5],
+    knifeOdds: [8, 30, 54.5, 6.5, 1.0],
     accent: '#c084fc',
     secondary: '#9333ea',
     glow: 'rgba(168, 85, 247, 0.32)',
@@ -240,7 +241,7 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     shortName: 'Legendary',
     tagline: 'Dragon-trimmed gold coffer with Fade & Doppler blades',
     price: 5500,
-    knifeOdds: [0, 8, 27, 50, 15],
+    knifeOdds: [0, 14, 57, 25, 4],
     accent: '#fbbf24',
     secondary: '#d97706',
     glow: 'rgba(251, 191, 36, 0.38)',
@@ -255,7 +256,7 @@ export const CHEST_DEFS: readonly ChestDef[] = [
     shortName: 'Mythic',
     tagline: 'Obsidian-crimson vault pulsing with toxic & cosmic FX',
     price: 14000,
-    knifeOdds: [0, 0, 15, 40, 45],
+    knifeOdds: [0, 0, 52, 36, 12],
     accent: '#ff4d4d',
     secondary: '#a3e635',
     glow: 'rgba(255, 51, 51, 0.45)',
@@ -325,10 +326,10 @@ export function getEffectiveChestOdds(
     }
   }
 
-  // Mythic soft pity: +5% per pull from open #30 to #39 shifted from lowest available tiers
+  // Mythic soft pity: +2% per pull from open #75 to #99 shifted from lowest available tiers
   if (pity.mythic >= PITY_LIMITS.mythicSoftStart) {
     const extraSteps = pity.mythic - PITY_LIMITS.mythicSoftStart + 1;
-    let boost = Math.min(100 - odds[4], extraSteps * 5);
+    let boost = Math.min(100 - odds[4], extraSteps * 2);
     odds[4] += boost;
     for (let i = 0; i <= 3 && boost > 0; i++) {
       const take = Math.min(odds[i], boost);
@@ -409,8 +410,115 @@ export const KILLS_PER_STORM = 8;
 export const STORM_RADIUS = 6.0;
 export const STORM_DAMAGE = 60;
 export const HEAL_HP_COST = 150;
+export const MEDKIT_COST = 120;
+export const MEDKIT_HEAL_AMOUNT = 60;
+export const MEDKIT_DROP_CHANCE = 0.18;
+export const MAX_MEDKITS = 20;
 export const SKILL_MAX_USES = 10;
 export const SKILL_ROLL_COST = 250;
+
+export interface EnemySkinDef extends CharacterDef {
+  tier: 'light' | 'heavy' | 'elite';
+}
+
+export const ENEMY_SKINS: readonly EnemySkinDef[] = [
+  // Light / Unarmored wave attackers
+  { name: 'Street Raider', tier: 'light', rarity: 0, skin: '#9f7f6b', shirt: '#7f1d1d', pants: '#1f2937', face: 'eyes', faceColor: '#f87171', acc: 'scarf', accColor: '#dc2626', glow: 0.25, glowColor: '#ef4444' },
+  { name: 'Scrapper Punk', tier: 'light', rarity: 0, skin: '#c4a484', shirt: '#9a3412', pants: '#18181b', face: 'visor', faceColor: '#fb923c', acc: 'none', accColor: '#fb923c', glow: 0.25, glowColor: '#f97316' },
+  { name: 'Neon Stalker', tier: 'light', rarity: 1, skin: '#64748b', shirt: '#0f172a', pants: '#020617', face: 'visor', faceColor: '#22d3ee', acc: 'scarf', accColor: '#06b6d4', glow: 0.55, glowColor: '#22d3ee' },
+  { name: 'Venom Striker', tier: 'light', rarity: 2, skin: '#365314', shirt: '#14532d', pants: '#052e16', face: 'visor', faceColor: '#a3e635', acc: 'cape', accColor: '#65a30d', glow: 0.7, glowColor: '#84cc16' },
+  { name: 'Frost Runner', tier: 'light', rarity: 1, skin: '#bae6fd', shirt: '#0369a1', pants: '#0f172a', face: 'visor', faceColor: '#7dd3fc', acc: 'scarf', accColor: '#38bdf8', glow: 0.6, glowColor: '#7dd3fc' },
+  { name: 'Shadow Assassin', tier: 'light', rarity: 2, skin: '#334155', shirt: '#18181b', pants: '#09090b', face: 'eyes', faceColor: '#e879f9', acc: 'cape', accColor: '#581c87', glow: 0.75, glowColor: '#c084fc' },
+  // Heavy / Armored frontline enemies
+  { name: 'Riot Enforcer', tier: 'heavy', rarity: 1, skin: '#94a3b8', shirt: '#1e293b', pants: '#0f172a', face: 'visor', faceColor: '#facc15', acc: 'none', accColor: '#facc15', glow: 0.45, glowColor: '#eab308' },
+  { name: 'Hazmat Trooper', tier: 'heavy', rarity: 2, skin: '#78716c', shirt: '#ca8a04', pants: '#422006', face: 'visor', faceColor: '#a3e635', acc: 'scarf', accColor: '#1f2937', glow: 0.55, glowColor: '#84cc16' },
+  { name: 'Crimson Vanguard', tier: 'heavy', rarity: 3, skin: '#57534e', shirt: '#991b1b', pants: '#27272a', face: 'visor', faceColor: '#fca5a5', acc: 'cape', accColor: '#ef4444', glow: 0.85, glowColor: '#ef4444' },
+  // Elite / High-wave bosses & mini-brutes
+  { name: 'Magma Brute', tier: 'elite', rarity: 3, skin: '#44403c', shirt: '#7c2d12', pants: '#1c1917', face: 'eyes', faceColor: '#fde047', acc: 'arms', accColor: '#ea580c', glow: 1.0, glowColor: '#f97316' },
+  { name: 'Plague Warden', tier: 'elite', rarity: 4, skin: '#1a2e05', shirt: '#052e16', pants: '#022c22', face: 'visor', faceColor: '#bef264', acc: 'halo', accColor: '#84cc16', glow: 1.1, glowColor: '#a3e635' },
+  { name: 'Void Revenant', tier: 'elite', rarity: 4, skin: '#1e1b4b', shirt: '#09090b', pants: '#020617', face: 'eyes', faceColor: '#c084fc', acc: 'crown', accColor: '#a855f7', glow: 1.2, glowColor: '#a855f7' },
+];
+
+export function pickEnemySkin(wave: number, armored: boolean, seed = 0): EnemySkinDef {
+  const pool =
+    wave >= 4 && armored
+      ? ENEMY_SKINS.filter((e) => e.tier === 'elite' || e.tier === 'heavy')
+      : armored
+        ? ENEMY_SKINS.filter((e) => e.tier === 'heavy')
+        : ENEMY_SKINS.filter((e) => e.tier === 'light');
+  const idx = Math.abs(Math.floor(seed)) % pool.length;
+  return pool[idx] ?? ENEMY_SKINS[0];
+}
+
+export function formatOneInOdds(percent: number): string {
+  if (!Number.isFinite(percent) || percent <= 0) return '—';
+  if (percent >= 99.95) return '1 in 1';
+  const denom = 100 / percent;
+  if (denom < 2) {
+    return `1 in ${denom.toFixed(1)}`;
+  }
+  if (denom < 10) {
+    const rounded = Math.round(denom);
+    return `1 in ${Math.max(2, rounded)}`;
+  }
+  return `1 in ${Math.round(denom).toLocaleString()}`;
+}
+
+export interface ChestPullOdds {
+  rarityPct: number;
+  oneInRarity: string;
+  exactItemPct: number;
+  oneInExactItem: string;
+}
+
+export function computeChestPullOdds(
+  effectiveOdds: readonly number[],
+  rolledRarity: number,
+  knifeTypeCount: number,
+  skinsInRarityCount: number
+): ChestPullOdds {
+  const rarityPct = Math.max(0, effectiveOdds[rolledRarity] ?? 0);
+  const comboCount = Math.max(1, knifeTypeCount * Math.max(1, skinsInRarityCount));
+  const exactItemPct = rarityPct / comboCount;
+  return {
+    rarityPct,
+    oneInRarity: formatOneInOdds(rarityPct),
+    exactItemPct,
+    oneInExactItem: formatOneInOdds(exactItemPct),
+  };
+}
+
+export interface RepairDecision {
+  shouldRepairArmor: boolean;
+  armorCost: number;
+  shouldRepairTurrets: boolean;
+  turretCost: number;
+  totalCost: number;
+  canAffordAll: boolean;
+}
+
+export function evaluateAutoRepair(
+  coins: number,
+  armorHp: number,
+  armorMax: number,
+  turretMissingHp: number,
+  turretCostFn: (missing: number) => number
+): RepairDecision {
+  const safeCoins = Math.max(0, Math.floor(coins));
+  const armorBrokenOrDamaged = armorMax > 0 && armorHp < armorMax;
+  const armorCost = armorBrokenOrDamaged ? getArmorRepairCost(armorHp, armorMax) : 0;
+  const turretCost = turretMissingHp > 0 ? turretCostFn(turretMissingHp) : 0;
+  const totalCost = armorCost + turretCost;
+  const canAffordAll = totalCost <= safeCoins;
+  return {
+    shouldRepairArmor: armorCost > 0 && safeCoins >= armorCost,
+    armorCost,
+    shouldRepairTurrets: turretCost > 0 && safeCoins >= turretCost,
+    turretCost,
+    totalCost,
+    canAffordAll,
+  };
+}
 
 export const MAX_COINS = 1_000_000_000_000_000; // 1 quadrillion safe integer budget
 
@@ -770,6 +878,7 @@ export function defaultSave(): SaveData {
     armorHp: 0,
     damageLevel: 1,
     gunLevel: 1,
+    medkits: 1,
     pity: defaultPity(),
   };
 }
@@ -838,6 +947,10 @@ export function loadSave(): SaveData {
       : Math.max(0, Math.min(maxArm, Number.isFinite(rawArmorHp) ? rawArmorHp : maxArm));
     const damageLevel = Math.max(1, Math.floor(Number(d.damageLevel) || 1));
     const gunLevel = Math.max(1, Math.floor(Number(d.gunLevel) || 1));
+    const rawMedkits = Number(d.medkits);
+    const medkits = Number.isFinite(rawMedkits)
+      ? Math.max(0, Math.min(MAX_MEDKITS, Math.floor(rawMedkits)))
+      : 1;
 
     return {
       coins: Math.max(0, Math.floor(Number(d.coins) || 0)),
@@ -853,6 +966,7 @@ export function loadSave(): SaveData {
       armorHp,
       damageLevel,
       gunLevel,
+      medkits,
       pity: normalizePity(d.pity),
     };
   } catch {

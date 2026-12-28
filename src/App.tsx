@@ -20,6 +20,7 @@ import {
   Trash2,
   UserPlus,
   Ban,
+  Gamepad2,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
@@ -32,6 +33,10 @@ import {
 } from './firebase';
 import { RoomsModal } from './components/RoomsModal';
 import { LockerModal } from './components/LockerModal';
+import { SkillCutsceneOverlay } from './components/SkillCutsceneOverlay';
+import { ChestCutsceneOverlay } from './components/ChestCutsceneOverlay';
+import { MobileControls } from './components/MobileControls';
+import { detectMobileDevice } from './game/mobileInput';
 import {
   ADMIN_COMMANDS,
   AdminCommand,
@@ -67,6 +72,9 @@ import {
   DifficultyId,
   HEAL_HP_COST,
   KNIFE_TYPES,
+  MAX_MEDKITS,
+  MEDKIT_COST,
+  MEDKIT_HEAL_AMOUNT,
   RARITY_COLORS,
   RARITY_NAMES,
   SKILL_MAX_USES,
@@ -92,6 +100,7 @@ export default function App() {
   const engineRef = useRef<KnifeArenaEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [touchControlsOn, setTouchControlsOn] = useState<boolean>(() => detectMobileDevice());
   const [adminCoinsInput, setAdminCoinsInput] = useState('5000');
   const [adminLevelInput, setAdminLevelInput] = useState('20000');
   const [adminWaveInput, setAdminWaveInput] = useState('20000');
@@ -573,53 +582,55 @@ export default function App() {
 
       {/* Minimal Top-Left Gameplay Telemetry */}
       {hud && (
-        <div className="fixed top-4 left-4 z-20 pointer-events-none flex flex-col gap-1 text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+        <div className="fixed top-2 left-2 sm:top-4 sm:left-4 z-20 pointer-events-none flex flex-col gap-0.5 sm:gap-1 max-w-[54vw] sm:max-w-none text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
           {hud.inWave ? (
             <>
-              <div className="font-display text-xl font-bold tracking-wide leading-tight">
+              <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight">
                 Wave <span className="font-mono-num text-amber-300">{hud.waveNumber}</span>
-                <span className="mx-2 text-white/40">·</span>
-                Killed: <span className="font-mono-num text-amber-300">{hud.enemiesKilled}</span> /{' '}
+                <span className="mx-1.5 sm:mx-2 text-white/40">·</span>
+                <span className="font-mono-num text-amber-300">{hud.enemiesKilled}</span>/
                 <span className="font-mono-num">{hud.enemiesTarget}</span>
-                <span className="ml-2.5 text-sm font-semibold text-red-300 font-mono-num">
+                <span className="ml-1.5 sm:ml-2.5 text-xs sm:text-sm font-semibold text-red-300 font-mono-num">
                   Left: {hud.botsLeft}
                 </span>
               </div>
-              <div className="text-xs font-medium text-amber-200 font-mono-num">
-                {hud.difficulty} mode · +{hud.waveKillReward.toLocaleString()} coins/kill
+              <div className="text-[10px] sm:text-xs font-medium text-amber-200 font-mono-num truncate">
+                {hud.difficulty} · +{hud.waveKillReward.toLocaleString()} coins/kill
               </div>
             </>
           ) : hud.nextWaveIn > 0 ? (
             <>
-              <div className="font-display text-xl font-bold tracking-wide leading-tight">
+              <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight">
                 Wave <span className="font-mono-num text-amber-300">{hud.waveNumber + 1}</span> in{' '}
                 <span className="font-mono-num text-sky-300">{hud.nextWaveIn.toFixed(1)}s</span>
               </div>
-              <div className="text-xs font-medium text-amber-200">
-                Press [U] to upgrade Armor & Damage before the next wave
+              <div className="text-[10px] sm:text-xs font-medium text-amber-200">
+                Upgrade Armor & Damage before the next wave
               </div>
             </>
           ) : (
-            <div className="font-display text-xl font-bold tracking-wide leading-tight">
+            <div className="font-display text-sm sm:text-xl font-bold tracking-wide leading-tight">
               City Lobby
-              <span className="ml-2.5 text-sm font-semibold text-amber-300">
+              <span className="hidden lg:inline ml-2.5 text-sm font-semibold text-amber-300">
                 Press [P] to choose mode
               </span>
             </div>
           )}
-          <div className="text-sm font-medium text-slate-100 font-mono-num">
-            Storm [F]: {hud.stormCharges} ready · {hud.killProgress}/{hud.killsPerStorm} kills
+          <div className="text-[11px] sm:text-sm font-medium text-slate-100 font-mono-num">
+            Storm{touchControlsOn ? '' : ' [F]'}: {hud.stormCharges} · {hud.killProgress}/{hud.killsPerStorm}
           </div>
-          <div className="text-sm font-medium text-slate-100 font-mono-num">
+          <div className="text-[11px] sm:text-sm font-medium text-slate-100 font-mono-num truncate">
             {hud.equippedAbility
-              ? `${ABILITIES[hud.equippedAbility].name} [Q]: ${
+              ? `${ABILITIES[hud.equippedAbility].name}: ${
                   hud.abilityCooldown <= 0 ? 'Ready' : `${hud.abilityCooldown.toFixed(1)}s`
                 } (${hud.abilityUsesLeft}/${hud.abilityMaxUses})`
-              : 'Ability [Q]: None — Roll in Locker'}
-            <span className="mx-2 text-white/40">·</span>
-            Slide [C]: {hud.slideCooldown <= 0 ? 'Ready' : `${hud.slideCooldown.toFixed(1)}s`}
+              : 'Skill: None'}
+            <span className="hidden sm:inline">
+              <span className="mx-2 text-white/40">·</span>
+              Slide [C]: {hud.slideCooldown <= 0 ? 'Ready' : `${hud.slideCooldown.toFixed(1)}s`}
+            </span>
           </div>
-          <div className="text-xs font-medium text-sky-200 font-mono-num">
+          <div className="hidden sm:block text-xs font-medium text-sky-200 font-mono-num">
             Armor Lv.{hud.armorLevel}
             <span className="mx-2 text-white/40">·</span>
             Dmg Lv.{hud.damageLevel}
@@ -640,27 +651,28 @@ export default function App() {
 
       {/* Top-Right Coins & Quick Utility Buttons */}
       {hud && (
-        <div className="fixed top-4 right-4 z-20 flex items-center gap-2">
-          <div className="px-3 py-1.5 rounded bg-slate-950/70 border border-white/15 text-amber-300 font-mono-num text-sm font-semibold whitespace-nowrap">
-            {hud.coins.toLocaleString()} coins
+        <div className="fixed top-2 right-2 sm:top-4 sm:right-4 z-20 flex flex-wrap justify-end items-center gap-1 sm:gap-1.5 max-w-[54vw] lg:max-w-none">
+          <div className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-slate-950/75 border border-white/15 text-amber-300 font-mono-num text-[11px] sm:text-sm font-semibold whitespace-nowrap">
+            {hud.coins.toLocaleString()} <span className="hidden lg:inline">coins</span>
           </div>
           <button
             type="button"
             onClick={() => engineRef.current?.openShop()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-sky-600/90 hover:bg-sky-500 border border-sky-300/60 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-sky-600/90 hover:bg-sky-500 border border-sky-300/60 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Open Upgrades & Repair Shop (U)"
           >
-            <Shield className="w-4 h-4" />
-            <span>Upgrades [U]</span>
+            <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="hidden lg:inline">Upgrades [U]</span>
+            <span className="hidden sm:inline lg:hidden">Shop</span>
           </button>
           <button
             type="button"
             onClick={() => engineRef.current?.openLocker()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-950/70 hover:bg-slate-900/90 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Open Crates & Locker"
           >
-            <Package className="w-4 h-4 text-amber-400" />
-            <span>Locker</span>
+            <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
+            <span className="hidden lg:inline">Locker</span>
             {hud.save.crates.length > 0 && (
               <span className="font-mono-num text-amber-300">({hud.save.crates.length})</span>
             )}
@@ -668,63 +680,77 @@ export default function App() {
           <button
             type="button"
             onClick={handleOpenRooms}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-indigo-600/90 hover:bg-indigo-500 border border-indigo-300/50 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-indigo-600/90 hover:bg-indigo-500 border border-indigo-300/50 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Multiplayer Rooms"
           >
-            <Users className="w-4 h-4" />
-            <span>
+            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="hidden lg:inline">
               {activeRoom
                 ? `${activeRoom.roomCode} (${roomMembers.filter((m) => m.status === 'approved').length})`
                 : 'Rooms'}
             </span>
           </button>
+          <button
+            type="button"
+            data-testid="toggle-touch-btn"
+            onClick={() => setTouchControlsOn((prev) => !prev)}
+            className={`p-1.5 sm:p-2 rounded border transition-colors cursor-pointer ${
+              touchControlsOn
+                ? 'bg-emerald-500/90 border-emerald-200 text-slate-950'
+                : 'bg-slate-950/75 hover:bg-slate-900/90 border-white/15 text-slate-200'
+            }`}
+            title={touchControlsOn ? 'Hide mobile touch controls' : 'Show mobile touch controls'}
+            aria-label="Toggle touch controls"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
           {authUser ? (
             <button
               type="button"
               onClick={handleSignOut}
-              className="p-2 rounded bg-slate-950/70 hover:bg-slate-900/90 border border-white/15 text-emerald-300 hover:text-white transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 rounded bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 text-emerald-300 hover:text-white transition-colors cursor-pointer"
               title={`Signed in as ${authUser.email} — Sign out`}
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={handleSignIn}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-950/70 hover:bg-slate-900/90 border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               title="Sign in with Google"
             >
-              <LogIn className="w-4 h-4 text-sky-300" />
-              <span>Sign In</span>
+              <LogIn className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300" />
+              <span className="hidden lg:inline">Sign In</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => engineRef.current?.toggleMute()}
-            className="p-2 rounded bg-slate-950/70 hover:bg-slate-900/90 border border-white/15 text-white transition-colors cursor-pointer"
+            className="p-1.5 sm:p-2 rounded bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 text-white transition-colors cursor-pointer"
             title={hud.muted ? 'Unmute audio' : 'Mute audio'}
           >
-            {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {hud.muted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
           </button>
           {hud.adminAuthorized && (
             <button
               type="button"
               onClick={() => engineRef.current?.openAdmin()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-violet-600/90 hover:bg-violet-500 border border-violet-300/60 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-violet-600/90 hover:bg-violet-500 border border-violet-300/60 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               title="Open Admin Access Panel (G)"
             >
-              <ShieldAlert className="w-4 h-4" />
-              <span>Admin [G]</span>
+              <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span className="hidden lg:inline">Admin [G]</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => engineRef.current?.openMenu('Choose a mode — enemies will enter the city')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/90 hover:bg-amber-400 border border-amber-300 text-slate-950 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded bg-amber-500/90 hover:bg-amber-400 border border-amber-300 text-slate-950 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Choose Mode (P)"
           >
-            <Menu className="w-4 h-4" />
-            <span>Modes [P]</span>
+            <Menu className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="hidden lg:inline">Modes [P]</span>
           </button>
         </div>
       )}
@@ -795,14 +821,18 @@ export default function App() {
 
       {/* Bottom-Center Health Bar, NPC Prompt, Trainer Dialogue & Controls Hint */}
       {showPlayHud && (
-        <div className="fixed bottom-4 inset-x-0 z-20 pointer-events-none flex flex-col items-center gap-2 px-4">
-          {hud.promptText && (
+        <div
+          className={`fixed inset-x-0 z-20 pointer-events-none flex flex-col items-center gap-1.5 sm:gap-2 px-3 ${
+            touchControlsOn ? 'bottom-44 sm:bottom-3' : 'bottom-4'
+          }`}
+        >
+          {hud.promptText && !touchControlsOn && (
             <div className="px-3.5 py-1.5 rounded bg-slate-950/80 border border-amber-400/40 text-amber-200 text-sm font-medium">
               {hud.promptText}
             </div>
           )}
           {hud.dialogueText && (
-            <div className="max-w-lg px-4 py-2 rounded bg-slate-950/88 border border-sky-400/35 text-slate-100 text-sm text-center">
+            <div className="max-w-lg px-3 sm:px-4 py-1.5 sm:py-2 rounded bg-slate-950/88 border border-sky-400/35 text-slate-100 text-xs sm:text-sm text-center">
               <span className="text-sky-300 font-semibold mr-1.5">
                 {hud.dialogueSpeaker || 'Citizen'}:
               </span>
@@ -810,37 +840,39 @@ export default function App() {
             </div>
           )}
 
-          {/* Armor bar */}
-          <div className="w-72 sm:w-80">
-            <div className="flex justify-between text-xs font-mono-num drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] mb-0.5">
+          {/* Armor & Health bar */}
+          <div
+            className={`rounded-lg bg-slate-950/75 border border-sky-300/20 px-2.5 py-1.5 backdrop-blur-[2px] ${
+              touchControlsOn ? 'w-56 sm:w-64' : 'w-72 sm:w-80'
+            }`}
+          >
+            <div className="flex justify-between text-xs font-mono-num mb-1">
               {hud.armorLevel > 0 ? (
                 <>
-                  <span className="text-sky-300">Armor Lv.{hud.armorLevel}</span>
+                  <span className="text-sky-300 font-semibold">Armor Lv.{hud.armorLevel}</span>
                   <span className={hud.armorHp > 0 ? 'text-sky-200' : 'text-red-300'}>
                     {hud.armorHp}/{hud.armorMax}
                   </span>
                 </>
               ) : (
-                <span className="text-slate-300/90">No Armor — Press [U] to buy</span>
+                <span className="text-slate-200">No Armor — Press [U] to buy</span>
               )}
             </div>
-            <div className="w-full h-2.5 rounded bg-slate-950/75 border border-sky-300/25 overflow-hidden">
+            <div className="w-full h-2 rounded bg-slate-900 border border-sky-300/25 overflow-hidden">
               <div
                 className="h-full transition-[width] duration-150 bg-sky-400"
                 style={{ width: `${armorPct}%` }}
               />
             </div>
-          </div>
 
-          {/* Health bar */}
-          <div className="w-72 sm:w-80">
-            <div className="flex justify-between text-xs font-mono-num text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] mb-0.5">
-              <span>Health</span>
+            {/* Health bar */}
+            <div className="flex justify-between text-xs font-mono-num text-white mt-1.5 mb-1">
+              <span className="font-semibold">Health</span>
               <span>
                 {hud.health}/{hud.maxHealth}
               </span>
             </div>
-            <div className="w-full h-3 rounded bg-slate-950/75 border border-white/20 overflow-hidden">
+            <div className="w-full h-2.5 rounded bg-slate-900 border border-white/20 overflow-hidden">
               <div
                 className="h-full transition-[width] duration-150"
                 style={{ width: `${healthPct}%`, backgroundColor: healthColor }}
@@ -848,10 +880,52 @@ export default function App() {
             </div>
           </div>
 
-          <div className="text-xs text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] text-center">
-            P Modes · U Upgrades · G Admin · WASD Move · Space Jump · C Slide (1s) · Q Skill (10 uses) · Click Throw · F Storm · E/B Talk
+          {/* Quick Action Buttons: Medkit [H] & Repair [R] */}
+          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto mb-0.5">
+            <button
+              type="button"
+              data-testid="hud-medkit-btn"
+              onClick={() => engineRef.current?.useMedkit()}
+              className={`inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-mono-num font-bold border transition-colors cursor-pointer ${
+                hud.medkits > 0 && hud.health < hud.maxHealth
+                  ? 'bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 border-emerald-200'
+                  : 'bg-slate-950/80 hover:bg-slate-900 text-emerald-300 border-emerald-400/35'
+              }`}
+              title={`Use Medkit (+${MEDKIT_HEAL_AMOUNT} HP) [H]`}
+            >
+              <Heart className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>{touchControlsOn ? `Med: ${hud.medkits}` : `Medkit [H]: ${hud.medkits}`}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="hud-repair-btn"
+              onClick={() => engineRef.current?.repairAllWithR()}
+              className={`inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-mono-num font-bold border transition-colors cursor-pointer ${
+                hud.armorNeedsRepair || hud.turretsNeedRepair
+                  ? 'bg-amber-500/95 hover:bg-amber-400 text-slate-950 border-amber-200 animate-pulse'
+                  : 'bg-slate-950/80 hover:bg-slate-900 text-sky-200 border-sky-400/35'
+              }`}
+              title="Repair Armor & Turrets [R]"
+            >
+              <Wrench className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>
+                {touchControlsOn ? 'Repair' : 'Repair [R]'}
+                {hud.totalRepairCostR > 0 ? ` · ${hud.totalRepairCostR.toLocaleString()}` : ''}
+              </span>
+            </button>
           </div>
+
+          {!touchControlsOn && (
+            <div className="px-3 py-1 rounded-md bg-slate-950/75 border border-white/10 text-xs text-slate-100 text-center">
+              P Modes · U Upgrades · G Admin · WASD Move · Space Jump · C Slide · Q Skill · H Medkit · R Repair · Click Throw · F Storm · E/B Talk
+            </div>
+          )}
         </div>
+      )}
+
+      {/* Multi-Touch Virtual Joystick & Action Buttons for Mobile */}
+      {showPlayHud && touchControlsOn && hud && (
+        <MobileControls hud={hud} engine={engineRef.current} />
       )}
 
       {/* Main / Wave Difficulty Menu */}
@@ -929,10 +1003,21 @@ export default function App() {
         <LockerModal hud={hud} engine={engineRef.current} />
       )}
 
+      {/* Dynamic Skill Activation Cutscene Overlay */}
+      <SkillCutsceneOverlay cutscene={hud?.skillCutscene ?? null} />
+
+      {/* Chest Unboxing Cutscene Overlay with 1-in-X Odds */}
+      {hud?.lastUnboxedKnife?.showCutscene && (
+        <ChestCutsceneOverlay
+          unbox={hud.lastUnboxedKnife}
+          onClose={() => engineRef.current?.clearChestCutscene()}
+        />
+      )}
+
       {/* Upgrades & Repair Shop Modal */}
       {hud && hud.shopOpen && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55 p-4">
-          <div className="w-full max-w-4xl rounded-xl bg-slate-950/94 border border-white/15 p-6 text-white shadow-2xl">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55 p-2 sm:p-4">
+          <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto locker-scroll rounded-xl bg-slate-950/94 border border-white/15 p-4 sm:p-6 text-white shadow-2xl">
             <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
               <div>
                 <h2 className="font-display text-2xl font-bold tracking-wide">Upgrades & Repair</h2>
@@ -1019,11 +1104,44 @@ export default function App() {
                   <p className="text-xs text-slate-300 font-mono-num mb-2">
                     Armor: {hud.armorHp} / {hud.armorMax}
                   </p>
+                  <p className="text-xs text-slate-300 font-mono-num mb-2">
+                    Medkits: {hud.medkits} / {MAX_MEDKITS} (+{MEDKIT_HEAL_AMOUNT} HP each)
+                  </p>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Restore damaged armor plates or heal back to full health between waves.
+                    Press <span className="text-amber-300 font-semibold">[R]</span> anytime to repair armor & turrets, or <span className="text-emerald-300 font-semibold">[H]</span> to use a medkit. Auto-repair triggers automatically at 0 HP if you have coins.
                   </p>
                 </div>
                 <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    disabled={hud.medkits >= MAX_MEDKITS || hud.coins < MEDKIT_COST}
+                    onClick={() => engineRef.current?.buyMedkit()}
+                    className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold font-mono-num transition-colors ${
+                      hud.medkits < MAX_MEDKITS && hud.coins >= MEDKIT_COST
+                        ? 'bg-rose-500 hover:bg-rose-400 text-white cursor-pointer'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>
+                      {hud.medkits >= MAX_MEDKITS
+                        ? 'Medkit Pouch Full'
+                        : `Buy Medkit · ${MEDKIT_COST.toLocaleString()}`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hud.medkits <= 0 || hud.health >= hud.maxHealth}
+                    onClick={() => engineRef.current?.useMedkit()}
+                    className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold font-mono-num transition-colors ${
+                      hud.medkits > 0 && hud.health < hud.maxHealth
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>Use Medkit [H] ({hud.medkits} left)</span>
+                  </button>
                   <button
                     type="button"
                     disabled={hud.armorLevel === 0 || armorRepairCost === 0 || hud.coins < armorRepairCost}
@@ -1040,7 +1158,7 @@ export default function App() {
                         ? 'No Armor Owned'
                         : armorRepairCost === 0
                           ? 'Armor Full'
-                          : `Repair Armor · ${armorRepairCost.toLocaleString()}`}
+                          : `Repair Armor [R] · ${armorRepairCost.toLocaleString()}`}
                     </span>
                   </button>
                   <button
@@ -1133,7 +1251,7 @@ export default function App() {
                     Dmg: {currentGunDmg} → <span className="text-rose-300">{nextGunDmg}</span> · {currentGunRate}/s → {nextGunRate}/s
                   </p>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Enemies can damage and destroy guns. Repair here or press E at any damaged gun.
+                    Enemies can damage and destroy guns. Press <span className="text-amber-300 font-semibold">[R]</span> to repair all armor & guns. Auto-repair activates at 0 HP if you have coins.
                   </p>
                 </div>
                 <div className="flex flex-col gap-2">
@@ -1151,7 +1269,7 @@ export default function App() {
                     <span>
                       {hud.gunsRepairCost === 0
                         ? 'All Guns Full'
-                        : `Repair Guns · ${hud.gunsRepairCost.toLocaleString()}`}
+                        : `Repair Guns [R] · ${hud.gunsRepairCost.toLocaleString()}`}
                     </span>
                   </button>
                   <button

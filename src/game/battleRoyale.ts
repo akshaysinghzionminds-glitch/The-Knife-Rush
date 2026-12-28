@@ -521,10 +521,10 @@ export class GunEmplacements {
     const t = this.turrets[index];
     if (!t) return 'Press E / B to upgrade Defense Guns';
     if (t.destroyed) {
-      return `Press E / B to repair BROKEN Gun (${this.getRepairCostFor(index)} coins)`;
+      return `Press [R] or E to repair BROKEN Gun (${this.getRepairCostFor(index)} coins)`;
     }
     if (t.hp < t.maxHp) {
-      return `Press E / B to repair Gun ${Math.ceil(t.hp)}/${t.maxHp} (${this.getRepairCostFor(index)} coins)`;
+      return `Press [R] or E to repair Gun ${Math.ceil(t.hp)}/${t.maxHp} (${this.getRepairCostFor(index)} coins)`;
     }
     return `Press E / B to upgrade all Guns to Lv.${this.shownLevel + 1}`;
   }
